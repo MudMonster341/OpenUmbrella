@@ -231,3 +231,11 @@ Then: the kitchen set in 3D and episode 1 rebuilt in the new look; the Animator 
 - **Critic round 2: FAIL, close** (`agency/workspace/look3d/review/CRITIC_r2.md`). Two builders are fixing it: characters (`char.js`, `anim.js`) and set (the other files, plus `cameraPose` for framing).
 - **Next:** check their crops enlarged; stills and a 60 fps preview into `r4/`; critic round 3; then the cost table on frozen code with nothing else running; the full render; `gradechecks.py`, `motionpack.py`; the critic again. The user reviews after a pass.
 - Production grade also needs the blind A/B (build item 9), which does not exist yet.
+
+## Where it stands, 2026-12-27 (evening): the look test passed the critic, start here
+
+- The clip is `agency/workspace/look3d/final_r6/look3d_final.mp4`, Postable (critic r4, `look3d/review/CRITIC_r4_final.md`). **It is with the user for review; no note yet.** Their notes go into `tools/autoreview/FEEDBACK.md` the same day.
+- Render: `node render_look3d.mjs --fps 60 --samples 128 --scale 1 --frames 0-299 --out <new folder>`, 32 minutes; 64 samples is about half and shows dots only in strong blur. Freeze a copy of the code first if anyone may edit it.
+- **Next, after the user's yes:** the kitchen set in 3D and episode 1 rebuilt (ADR 0020), in a new session; then the Animator stage. Reuse `char.js`, `set.js`, `scene.js`, `post.js`. Budget render time per shot.
+- To fix in the shared set first: the bottom fifth of the frame, the shadow edge on the lead's face, the plant's arcs, the split steam.
+- For Production grade: the blind A/B harness (build item 9) and depth/ID telemetry (item 5).

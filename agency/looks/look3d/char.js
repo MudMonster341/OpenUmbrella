@@ -212,7 +212,7 @@ export function makeFace(cfg, M) {
       patch(inner, surf, w, bot, top, 0.009);
       const tb = (a) => bot(a * 0.72) + 0.006;
       patch(tongue, surf, w * 0.72, tb, (a) => tb(a) + Math.max(0, deep * 0.46 * Math.sqrt(Math.max(0, 1 - a * a)) - 0.004), 0.012);
-      setStroke(lip, key, along(bot), r, 1);
+      setStroke(lip, key, along(bot), r, 0.55 + 0.45 * o);
     }
   };
   return g;
@@ -287,9 +287,24 @@ function spoutFillet(curve, rad, pivot, mat, W = 0.13) {
   return o;
 }
 
+// a thin cool edge where the kettle's right side and the underside of its spout turn away, so it parts from what is behind;
+// only the silhouette changes: anything facing the camera keeps its shade
+function rimmed(base) {
+  const m = base.clone();
+  m.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      { float away = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+        float k = smoothstep(0.60, 0.90, away) * smoothstep(0.35, 0.75, max(normal.x, dot(normal.xy, vec2(0.82, -0.57)))) * smoothstep(0.15, 0.50, normal.x);
+        totalEmissiveRadiance += vec3(0.070, 0.155, 0.37)*k; }`);
+  };
+  m.customProgramCacheKey = () => 'rim';
+  return m;
+}
+
 export function makeLead(M) {
   const root = new THREE.Group(); root.matrixAutoUpdate = false;
-  root.add(lathe(PROFILE, M.orange, 220, 160));
+  const skin = rimmed(M.orange);
+  root.add(lathe(PROFILE, skin, 220, 160));
   root.add(mesh(new THREE.TorusGeometry(0.805, 0.028, 16, 160).rotateX(Math.PI / 2), M.orangeDeep, 0, 0.115, 0));
   // lid with a seam and a knob
   const lid = new THREE.Group(); lid.position.set(0, 1.545, 0); root.add(lid);
@@ -312,13 +327,13 @@ export function makeLead(M) {
   const spout = new THREE.Group(); spout.position.set(0.93, 0.62, 0); root.add(spout);
   const sc = new THREE.CatmullRomCurve3([[-0.22, -0.02, 0], [0.16, 0.05, 0], [0.42, 0.22, 0], [0.54, 0.48, 0], [0.63, 0.72, 0], [0.76, 0.85, 0]].map((p) => new THREE.Vector3(...p)), false, 'centripetal');
   const rad = (t) => 0.135 + 0.125 * Math.pow(1 - t, 1.7) + 0.13 * Math.exp(-Math.pow((t - 0.12) / 0.14, 2));
-  spout.add(taperTube(sc, rad, M.orange, 100, 56));
+  spout.add(taperTube(sc, rad, skin, 100, 56));
   const tip = sc.getPointAt(1), dir = sc.getTangentAt(1);
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
   const lip = mesh(new THREE.TorusGeometry(0.118, 0.032, 20, 64), M.orange); lip.position.copy(tip); lip.quaternion.copy(q); spout.add(lip);
   const hole = mesh(new THREE.CircleGeometry(0.112, 48), M.ink); hole.position.copy(tip).addScaledVector(dir, 0.004); hole.quaternion.copy(q); spout.add(hole);
   const tipMark = new THREE.Object3D(); tipMark.position.copy(tip); spout.add(tipMark);
-  const fillet = spoutFillet(sc, rad, spout.position, M.orange); root.add(fillet);
+  const fillet = spoutFillet(sc, rad, spout.position, skin); root.add(fillet);
 
   const face = makeFace({ surf: latheSurface(PROFILE), eyeX: 0.335, eyeY: 0.91, rx: 0.182, ry: 0.228, mouthY: 0.535, mouthW: 0.19, browY: 1.225, skin: M.orange }, M);
   root.add(face);
@@ -329,7 +344,8 @@ export function makeLead(M) {
 
   root.pose = (P) => {
     footMatrix(root, 0.12, BASE_TOP + P.y, 0.0, -0.09, P.s, P.lean, P.nod);
-    lid.position.y = 1.545 + Math.max(0, P.lidUp); lid.rotation.z = P.lidTilt; lid.rotation.x = P.lidTilt * 0.5;
+    lid.position.y = 1.545 + Math.max(0, P.lidUp, 0.548 * Math.sin(Math.hypot(P.lidTilt, P.lidTilt * 0.5)));   // rocks on its rim, never into the body
+    lid.rotation.z = P.lidTilt; lid.rotation.x = P.lidTilt * 0.5;
     handle.rotation.x = P.handle; handle.rotation.z = -P.handle * 0.05;
     spout.rotation.z = P.spout; fillet.pose(P.spout);
     face.pose(P);
@@ -340,13 +356,23 @@ export function makeLead(M) {
 // ---------------------------------------------------------------- base
 export function makeBase(M) {
   const g = new THREE.Group();
-  g.add(lathe([[0.0, 0.0], [0.90, 0.0], [0.97, 0.015], [0.985, 0.08], [0.955, 0.17], [0.90, 0.215], [0.855, 0.228], [0.845, 0.245], [0.0, 0.245]], M.black));
+  g.add(lathe([[0.0, 0.0], [0.90, 0.0], [0.97, 0.015], [0.985, 0.08], [0.955, 0.17], [0.90, 0.215], [0.855, 0.228], [0.845, 0.245]], M.black));
+  const disc = new THREE.CircleGeometry(0.846, 160).rotateX(-Math.PI / 2).translate(0, BASE_TOP, 0);
+  { const p = disc.attributes.position, uv = disc.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) * 0.35, p.getZ(i) * 0.35); }
+  const top = mesh(disc, M.black); g.add(top);
+  // the kettle's shadow on the plate, by its height: tight and dark as it lands, wider-edged and paler at the top of the hop
+  const drop = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, uniforms: { h: { value: 0 } },
+    vertexShader: `varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec2 vP; uniform float h;
+      void main(){ float r = 0.74 - 0.16*h, soft = 0.08 + 0.17*h, d = length(vP*vec2(1.0, 1.06));
+        gl_FragColor = vec4(0.0, 0.0, 0.0, (0.84 - 0.18*h)*(1.0 - smoothstep(r - soft, r + soft, d))*(1.0 - smoothstep(0.815, 0.84, length(vP)))); }` });
+  const shade = mesh(new THREE.PlaneGeometry(1.7, 1.7).rotateX(-Math.PI / 2).translate(0, BASE_TOP + 0.001, 0), drop); shade.userData.noShadow = true; g.add(shade);
   g.add(mesh(new THREE.TorusGeometry(0.975, 0.016, 12, 160).rotateX(Math.PI / 2), M.steel, 0, 0.07, 0));
   const ledMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: hex('#ff8a2a'), emissiveIntensity: 5 });
   const a = 0.36; const led = mesh(new THREE.SphereGeometry(0.043, 24, 16), ledMat, Math.sin(a) * 0.975, 0.128, Math.cos(a) * 0.975); g.add(led);
   const bez = mesh(new THREE.TorusGeometry(0.058, 0.014, 10, 40), M.steel, led.position.x, led.position.y, led.position.z); bez.rotation.y = a; g.add(bez);
-  shadowed(g); led.castShadow = false;
-  return { root: g, led, ledMat };
+  shadowed(g); led.castShadow = false; top.receiveShadow = false;   // the cast shadow left a wedge; `shade` stands for it
+  return { root: g, led, ledMat, shadeH: drop.uniforms.h };
 }
 
 // ---------------------------------------------------------------- the sleeping toaster

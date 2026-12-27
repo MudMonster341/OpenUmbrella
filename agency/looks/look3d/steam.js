@@ -27,7 +27,9 @@ const STEM_FS = FS.slice(0, FS.indexOf('void main')) + `void main(){ float x = v
   float across = 1.0 - smoothstep(0.0, 1.0, abs(x - c)/(1.0 - abs(c)) + rim*smoothstep(0.03, 0.25, v));
   float wisp = smoothstep(0.24, 0.70, fb(vec2(x*2.2 + sway, v*6.0 - age*3.4)));
   float dens = mix(0.80 + 0.20*wisp, wisp*1.25, smoothstep(0.04, 0.45, v));   // solid at the mouth, breaking up higher
-  float a = across*across*dens*smoothstep(0.0, 0.025, v)*(1.0 - smoothstep(0.30, 1.0, v))*alpha*(1.0 - smoothstep(0.90, 1.0, abs(x)));
+  float side = 1.0 - smoothstep(0.42, 0.98, abs(x) + (fb(vec2(x*3.1 + 7.0, v*9.0 - age*3.9)) - 0.47)*0.75*smoothstep(0.03, 0.2, v));
+  dens = mix(1.15, dens, smoothstep(0.03, 0.30, v));   // a full link to the spout
+  float a = min(1.0, across*across*dens)*side*smoothstep(0.0, 0.025, v)*(1.0 - smoothstep(0.40, 1.0, v))*alpha;
   gl_FragColor = vec4(mix(colB, colA, clamp(0.75 - 0.35*x, 0.0, 1.0)), a); }`;
 const uniforms = () => ({ alpha: { value: 0 }, seed: { value: 0 }, age: { value: 0 }, colA: { value: new THREE.Color(0.86, 0.95, 1.2) }, colB: { value: new THREE.Color(0.40, 0.50, 0.76) } });
 
@@ -55,10 +57,10 @@ export function makeSteam(tipOf) {
     const step = 0.95 / NS;
     for (let i = 1; i <= NS; i++) { const p = pts[i], q = pts[i - 1]; p.y = Math.max(p.y, q.y + 0.7 * step); p.x = Math.min(q.x + (p.y - q.y), Math.max(q.x - (p.y - q.y), p.x)); }
     const pos = stemGeo.attributes.position; right.setFromMatrixColumn(camera.matrixWorld, 0);
-    for (let i = 0; i <= NS; i++) { const v = i / NS, p = pts[i], w = 0.095 + 0.27 * Math.pow(v, 0.8);
+    for (let i = 0; i <= NS; i++) { const v = i / NS, p = pts[i], w = 0.135 + 0.27 * Math.pow(v, 0.8);
       const row = NS - i;   // PlaneGeometry counts rows from the top (uv.y = 1)
       pos.setXYZ(row * 2, p.x - right.x * w, p.y - right.y * w, p.z - right.z * w); pos.setXYZ(row * 2 + 1, p.x + right.x * w, p.y + right.y * w, p.z + right.z * w); }
-    pos.needsUpdate = true; stem.material.uniforms.alpha.value = 0.74; stem.material.uniforms.age.value = t;
+    pos.needsUpdate = true; stem.material.uniforms.alpha.value = 0.84; stem.material.uniforms.age.value = t;
   };
   const geo = new THREE.PlaneGeometry(1, 1);
   const cards = Array.from({ length: 48 }, () => { const m = mesh(geo, new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false,

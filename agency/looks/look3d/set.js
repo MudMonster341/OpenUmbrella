@@ -8,7 +8,7 @@ import { chippedPaint, withHalf, reliefTile, nosing, makeTumbler, moonBeam, cont
 
 const WALL = -2.2;
 export const SLEEP_X = -1.64, SLEEP_K = 0.84;
-const CROCK = { x: 2.14, z: -0.9 }, POT = { x: -1.18, z: 4.38 }, SUGAR = [[0.90, 2.30, 0.3], [1.13, 2.52, -0.5], [1.01, 2.41, 0.9]];
+const CROCK = { x: 2.14, z: -0.9 }, POT = { x: -1.13, z: 4.11 }, SUGAR = [[0.90, 2.30, 0.3], [1.13, 2.52, -0.5], [1.01, 2.41, 0.9]];
 export const WIN = { x0: -2.66, x1: -0.50, y0: 1.62, y1: 4.55 };
 export const CLOCK = new THREE.Vector3(1.80, 2.90, WALL + 0.2);
 const V = (p) => new THREE.Vector3(...p);
@@ -52,6 +52,59 @@ function softLit(m) {
   return m;
 }
 
+// sugar: white, with a fine grain fixed to the cube (so it does not crawl) and a few crystals that catch the light
+function sugarMaterial() {
+  const m = new THREE.MeshStandardMaterial({ color: hex('#eee9de'), roughness: 0.82, emissive: hex('#242220') });
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vG;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vG; float gh(vec3 p){ p = fract(p*0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x+p.y)*p.z); }
+      float gn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+        return mix(mix(mix(gh(i), gh(i+vec3(1,0,0)), f.x), mix(gh(i+vec3(0,1,0)), gh(i+vec3(1,1,0)), f.x), f.y),
+                   mix(mix(gh(i+vec3(0,0,1)), gh(i+vec3(1,0,1)), f.x), mix(gh(i+vec3(0,1,1)), gh(i+vec3(1,1,1)), f.x), f.y), f.z); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n diffuseColor.rgb *= 0.68 + 0.56*gn(vG*62.0 + 40.0);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n totalEmissiveRadiance += vec3(0.62,0.68,0.76)*smoothstep(0.72, 0.92, gn(vG*72.0 + 90.0))*(0.22 + 0.78*smoothstep(0.35, 0.90, normal.y));`);
+  };
+  m.customProgramCacheKey = () => 'sugar';
+  return m;
+}
+// rough the faces and edges; the push depends on position only, so shared corners stay together
+function crumbly(g, seed) {
+  const p = g.attributes.position, n = g.attributes.normal;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const k = (vnoise(x * 46 + z * 19 + seed, y * 46 - z * 27) - 0.55) * 0.019;
+    p.setXYZ(i, x + n.getX(i) * k, y + n.getY(i) * k, z + n.getZ(i) * k); }
+  return g;   // the rounded box's own normals are kept: per-facet ones caught the rim light as little bright tiles
+}
+
+// thin glass: a slight tint, a rim where the wall turns away and one crisp upright highlight (no milky diffuse)
+function jarGlass() {
+  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    vertexShader: `varying vec3 vN, vV; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.0); vN = normalMatrix*normal; vV = -mv.xyz; gl_Position = projectionMatrix*mv; }`,
+    fragmentShader: `varying vec3 vN, vV; float g(float x, float s){ return exp(-x*x/(s*s)); }
+      void main(){ vec3 n = normalize(vN), v = normalize(vV); float e = 1.0 - clamp(abs(dot(n, v)), 0.0, 1.0);
+        float upright = 1.0 - smoothstep(0.25, 0.75, abs(n.y));
+        float shine = 0.28*pow(e, 4.0) + upright*(0.32*g(n.x + 0.60, 0.085) + 0.07*g(n.x - 0.72, 0.09));
+        gl_FragColor = vec4(vec3(0.62,0.76,1.0)*shine + vec3(0.002,0.004,0.008), 0.05 + 0.22*e*e); }` });
+}
+
+// still coffee at a grazing angle mirrors the window faintly: two soft panes on the far side and a bright meniscus, both
+// pushed about by the surface normal so they ride the ripples
+function reflective(m) {
+  m.envMap = m.envMap ?? null;
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vT, vTn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvT = position.xz; vTn = normal.xz;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vT, vTn;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      { vec2 q = vT - vTn*0.22; float r = length(vT);
+        vec2 w = q - vec2(-0.12, -0.13); w = vec2(w.x*0.94 + w.y*0.34, w.y*0.94 - w.x*0.34);
+        float pane = (1.0 - smoothstep(0.015, 0.125, abs(w.x))) * (1.0 - smoothstep(0.010, 0.140, abs(w.y))) * (0.45 + 0.55*smoothstep(0.0, 0.030, abs(w.x)));
+        float lip = smoothstep(0.305, 0.338, r) * (0.35 + 0.65*smoothstep(-0.2, 1.0, dot(vT/max(r, 1e-4), vec2(-0.5, -0.87))));
+        totalEmissiveRadiance += vec3(0.10, 0.17, 0.34)*pane*0.50 + vec3(0.14, 0.17, 0.24)*lip*0.55; }`);
+  };
+  m.customProgramCacheKey = () => 'coffee';
+  return m;
+}
+
 export function makeSet(M, off, keyDir) {
   const g = new THREE.Group(), R = rng(11);
   const add = (o) => { g.add(o); return o; };
@@ -61,16 +114,16 @@ export function makeSet(M, off, keyDir) {
       fragmentShader: `varying vec2 vUv; uniform float k; void main(){ gl_FragColor = vec4(0.0, 0.0, 0.0, k*(1.0 - smoothstep(0.50, 1.0, length(vUv*2.0 - 1.0)))); }` }));
     m.position.set(x, y, z); m.userData.noShadow = true; return add(m); };
   // where things stand on the counter: the key is too high and the maps too biased to seat them by themselves
-  const seat = (x, z, a, b, rc, k, fall, yaw = 0, y = 0.0015, clip = 0) => { const m = add(contactShade(a, b, rc, off.has('contact') ? 0 : k, fall, clip)); m.position.set(x, y, z); m.rotation.y = yaw; return m; };
+  const seat = (x, z, a, b, rc, k, fall, yaw = 0, y = 0.0015, clip = 0) => { const m = add(contactShade(a, b, rc, off.has('contact') ? 0 : k, fall, clip, 4.49)); m.position.set(x, y, z); m.rotation.y = yaw; return m; };
   seat(0.12, 0.0, 0.975, 0.975, 0.975, 0.86, 30);                 // the lead's plinth
   seat(SLEEP_X, -0.95, 0.83 * SLEEP_K, 0.51 * SLEEP_K, 0.34, 0.78, 22, 0.20);         // the sleeper
   seat(1.57, 1.75, 0.52, 0.52, 0.52, 0.80, 20);                   // coaster
   seat(1.57, 1.75, 0.345, 0.345, 0.345, 0.80, 17, 0, 0.0665, 0.52);   // mug, on the coaster
   seat(CROCK.x, CROCK.z, 0.37, 0.37, 0.37, 0.75, 18);
-  seat(POT.x, POT.z, 0.18, 0.18, 0.18, 0.75, 17);
+  seat(POT.x, POT.z, 0.155, 0.155, 0.155, 0.82, 17);
   seat(-1.95, 1.35, 0.675, 0.475, 0.05, 0.85, 20, 0.28);          // board
   seat(0.13, 2.47, 0.62, 0.035, 0.035, 0.68, 10, -0.45);           // spoon
-  for (const [x, z, a] of SUGAR) if (a !== 0.9) seat(x, z, 0.10, 0.10, 0.035, 0.68, 11, a);
+  for (const [x, z, a] of SUGAR) if (a !== 0.9) seat(x, z, 0.10, 0.10, 0.035, 0.92, 12, a);
   // ---- counter slab, edge and cabinet front
   const slab = (w, h, d, r, mat, x, y, z, uvx, uvz) => { const geo = new RoundedBoxGeometry(w, h, d, 6, r); const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv;
     for (let i = 0; i < p.count; i++) { const side = Math.abs(n.getY(i)) < 0.5; uv.setXY(i, (p.getX(i) + x) / uvx, side && Math.abs(n.getZ(i)) > 0.5 ? (p.getY(i) + y) / uvz : (p.getZ(i) + z) / uvz); }
@@ -133,7 +186,7 @@ export function makeSet(M, off, keyDir) {
   add(rbox(3.0, 0.13, 0.62, 0.045, M.woodDark, 1.35, 3.90, WALL + 0.28));
   for (const x of [0.15, 2.45]) add(mesh(taperTube(curve([[0, 0, 0], [0, -0.36, 0.02], [0, -0.04, 0.42]]), () => 0.038, M.black, 24, 12).geometry, M.black, x, 3.82, WALL + 0.07));
   // jars with something in them: macaroni, coffee beans, spaghetti
-  const clear = M.glass.clone(); clear.opacity = 0.22; clear.envMap = M.glass.envMap;
+  const clear = jarGlass();
   const heap = (geo, color, rough, n, place) => { const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: hex(color), roughness: rough }), n), o = new THREE.Object3D(), c = new THREE.Color();
     for (let i = 0; i < n; i++) { place(o, i); o.updateMatrix(); im.setMatrixAt(i, o.matrix); im.setColorAt(i, c.setScalar(0.65 + R() * 0.55)); }
     im.userData.noShadow = true; return add(im); };
@@ -198,7 +251,7 @@ export function makeSet(M, off, keyDir) {
   mug.add(lathe([[0.36, 0.76], [0.350, 0.70], [0.340, 0.25], [0.30, 0.12], [0, 0.11]], M.mugIn, 60, 112));
   const teaGeo = new THREE.RingGeometry(0.001, 0.345, 64, 24).rotateX(-Math.PI / 2);
   teaGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(teaGeo.attributes.position.count * 3).fill(1), 3));
-  const teaMat = M.tea.clone(); teaMat.vertexColors = true; mug.add(mesh(teaGeo, teaMat, 0, 0.665, 0));
+  const teaMat = reflective(M.tea.clone()); teaMat.vertexColors = true; mug.add(mesh(teaGeo, teaMat, 0, 0.665, 0));
   mug.add(taperTube(curve([[0.36, 0.63, 0], [0.57, 0.66, 0], [0.66, 0.48, 0], [0.60, 0.27, 0], [0.355, 0.20, 0]]), (t) => 0.052 + 0.018 * (Math.exp(-t * t * 90) + Math.exp(-(1 - t) * (1 - t) * 90)), M.mug, 60, 24));
   mug.position.y = 0.065; mug.rotation.y = -0.35; add(mug);
 
@@ -207,7 +260,8 @@ export function makeSet(M, off, keyDir) {
   let spoon; { const s = spoon = new THREE.Group(); s.position.set(-0.22, 0.045, 2.30); s.rotation.y = -0.45;
     s.add(mesh(new THREE.SphereGeometry(1, 40, 24), M.steel)); s.children[0].scale.set(0.23, 0.05, 0.15);
     s.add(taperTube(curve([[0.18, 0.0, 0], [0.45, 0.03, 0], [0.80, 0.005, 0], [1.0, 0.0, 0]]), (t) => 0.024 + 0.026 * t * t, M.steel, 40, 16)); s.children[1].scale.y = 1; s.add(mesh(new THREE.SphereGeometry(0.05, 20, 12), M.steel, 1.0, 0, 0)); add(s); }
-  for (const [x, z, a] of SUGAR) { const c = add(rbox(0.2, 0.17, 0.2, 0.035, M.clothLight, x, a === 0.9 ? 0.255 : 0.085, z, 3)); c.rotation.y = a; }
+  const sugar = sugarMaterial();
+  for (const [x, z, a] of SUGAR) { const c = add(mesh(crumbly(new RoundedBoxGeometry(0.2, 0.17, 0.2, 7, 0.028), x * 7), sugar, x, a === 0.9 ? 0.255 : 0.085, z)); c.rotation.y = a; }
   for (let i = 0; i < 22; i++) { const a = R() * 6.3, r = 0.12 + R() * R() * 0.55; const c = add(mesh(new THREE.IcosahedronGeometry(0.006 + R() * 0.009, 0), M.clothLight, 0.98 + Math.cos(a) * r * 1.3, 0.006, 2.55 + Math.sin(a) * r)); c.rotation.set(R() * 3, R() * 3, 0); c.scale.y = 0.6; }
   // cutting board at left
   { const b = add(rbox(1.35, 0.11, 0.95, 0.045, M.woodDark, -1.95, 0.055, 1.35)); b.rotation.y = 0.28;
@@ -222,7 +276,7 @@ export function makeSet(M, off, keyDir) {
     for (const [dx, a, len] of [[-0.12, 0.22, 1.0], [0.02, -0.02, 1.2], [0.14, -0.28, 0.9]]) { const u = new THREE.Group(); u.position.set(x + dx, 0.75, z); u.rotation.z = a; u.add(rbox(0.07, len + 0.45, 0.055, 0.026, pale, 0, len / 2 - 0.325, 0)); const h = mesh(new THREE.SphereGeometry(0.13, 48, 32), pale, 0, len - 0.05, 0); h.scale.set(1, 1.35, 0.3); u.add(h); add(u); } }
   if (!off.has('glass')) add(makeTumbler(M, -0.92, 3.05, keyDir, !off.has('caustics')));
   // foreground leaves (soft, at the frame edge)
-  plant(POT.x, 0, POT.z, 0.98, 17, 8);
+  plant(POT.x, 0, POT.z, 0.85, 17, 8);
   const beam = off.has('haze') ? null : add(moonBeam(WIN));
 
   // what the landing does to the things around the lead: the mug rocks, the tea rings, the spoon rattles

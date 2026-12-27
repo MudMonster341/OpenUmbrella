@@ -5,7 +5,7 @@ import { makeLead, makeBase, makeSleeper, BASE_TOP } from './char.js';
 import { makeSet, makeGobo, CLOCK, SLEEP_X, SLEEP_K } from './set.js';
 import { makeSteam } from './steam.js';
 import { makePost } from './post.js';
-import { leadPose, sleeperPose, cameraPose } from './anim.js';
+import { leadPose, sleeperPose, cameraPose, HOP } from './anim.js';
 
 let FPS = 30; const tipNow = new THREE.Vector3();
 const KEY_DIR = new THREE.Vector3(-0.82, 0.53, 0.22).normalize();
@@ -96,6 +96,7 @@ function pose(t, tl = t) {
   lead.root.pose(P); sleeper.root.pose(S);
   base.root.position.y = -0.008 * Math.max(0, P.jolt);
   set.react(t);
+  base.shadeH.value = Math.min(1, P.y / HOP);
   base.ledMat.emissiveIntensity = 5 * P.led; ledLight.intensity = 0.22 * P.led;
   const C = cameraPose(t), tg = new THREE.Vector3(...C.target);
   camera.position.set(Math.sin(C.yaw) * Math.cos(C.el), Math.sin(C.el), Math.cos(C.yaw) * Math.cos(C.el)).multiplyScalar(C.dist).add(tg);

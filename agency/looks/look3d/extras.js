@@ -152,14 +152,14 @@ export function moonBeam(win) {
 // ---- contact occlusion on a surface: a rounded-rectangle footprint (half sizes a, b, corner radius rc) that darkens what lies
 // round it. The falloff is measured in screen pixels (the counter is seen at a grazing angle: about 200 px per unit across
 // and 55 px per unit in depth), so it is as wide in front of an object as beside it.
-export function contactShade(a, b, rc, k, fall, clip = 0) {
+export function contactShade(a, b, rc, k, fall, clip = 0, zEnd = 1e3) {
   const mx = 3 * fall / 200, mz = 3 * fall / 55;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(2 * (a + mx), 2 * (b + mz)).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -2,
-    uniforms: { ext: { value: new THREE.Vector2(a, b) }, rc: { value: rc }, k: { value: k }, fall: { value: fall }, clip: { value: clip } },
-    vertexShader: `varying vec2 vP; varying vec4 vAxes; void main(){ vP = position.xz; vAxes = vec4(modelMatrix[0].x, modelMatrix[0].z, modelMatrix[2].x, modelMatrix[2].z); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
-    fragmentShader: `varying vec2 vP; varying vec4 vAxes; uniform vec2 ext; uniform float rc, k, fall, clip;
-      void main(){ if (clip > 0.0 && length(vP) > clip) discard;
+    uniforms: { ext: { value: new THREE.Vector2(a, b) }, rc: { value: rc }, k: { value: k }, fall: { value: fall }, clip: { value: clip }, zEnd: { value: zEnd } },
+    vertexShader: `varying vec2 vP; varying vec4 vAxes; varying float vZ; void main(){ vZ = (modelMatrix*vec4(position,1.0)).z; vP = position.xz; vAxes = vec4(modelMatrix[0].x, modelMatrix[0].z, modelMatrix[2].x, modelMatrix[2].z); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec2 vP; varying vec4 vAxes; uniform vec2 ext; uniform float rc, k, fall, clip, zEnd; varying float vZ;
+      void main(){ if (vZ > zEnd || (clip > 0.0 && length(vP) > clip)) discard;
         vec2 core = ext - rc, q = vP - clamp(vP, -core, core); float d = length(q);
         vec2 out_ = d > rc ? q*(1.0 - rc/d) : vec2(0.0);
         vec2 w = out_.x*vAxes.xy + out_.y*vAxes.zw;
