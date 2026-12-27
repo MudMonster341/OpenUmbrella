@@ -1,0 +1,678 @@
+{
+ "about": "User-note regression set (docs/PRODUCTION_GRADE.md 3.6). Reporter only: it warns and never blocks. Paths are globs from the repo root.",
+ "cases": [
+  {
+   "id": "s1-body",
+   "path": "films/reel-03-*/renders/scene01_bus_v7.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "Characters and buildings look blocky, parts do not merge, see-through in places",
+   "criterion": "I5/I6 form and materials",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "s1-night",
+   "path": "films/reel-03-*/renders/scene01_bus_v7.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "Wants a night setting lit by the scene's own lamps",
+   "criterion": "I2 light",
+   "instruments": [
+    "I2"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "n4-eyes",
+   "path": "films/reel-03-*/renders/scene01_night_v4.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Eye animation breaks while the character reads",
+   "criterion": "face crops (not built)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "n4-voice",
+   "path": "films/reel-03-*/renders/scene01_night_v4.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Voice not sharp or clear, choppy with noise",
+   "criterion": "A2/A3 clean voice",
+   "instruments": [
+    "A3"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "n4-slow-hit",
+   "path": "films/reel-03-*/renders/scene01_night_v4.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "The climax takes too long",
+   "criterion": "E3 pacing (plan rule D2)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "n4-stopmotion",
+   "path": "films/reel-03-*/renders/scene01_night_v4.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Feels like stop motion; higher frame rate wanted",
+   "criterion": "V1 frame rate",
+   "instruments": [
+    "V1"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "n4-music",
+   "path": "films/reel-03-*/renders/scene01_night_v4.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Background music could be far better",
+   "criterion": "A6 taste",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "n6-speed",
+   "path": "films/reel-03-*/renders/scene01_night_v6.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "A vehicle's speed jumps; motion toward the hit is not smooth",
+   "criterion": "D2 plan rule / M1",
+   "instruments": [
+    "M1"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "n6-cuts",
+   "path": "films/reel-03-*/renders/scene01_night_v6.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "The climax should look like one shot",
+   "criterion": "E3 cuts (plan rule V5)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "n6-hook",
+   "path": "films/reel-03-*/renders/scene01_night_v6.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "The opening is slow; the first part should surprise",
+   "criterion": "S1 hook / P3 motion",
+   "instruments": [
+    "P3"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "n6-ambient",
+   "path": "films/reel-03-*/renders/scene01_night_v6.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Ambient background noise too loud",
+   "criterion": "A2 bed level (needs stems)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "n6-acting",
+   "path": "films/reel-03-*/renders/scene01_night_v6.mp4",
+   "date": "2026-11-16",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "One small acting gesture to be removed",
+   "criterion": "taste",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "b3-early",
+   "path": "films/reel-03-*/renders/part1_base_v3.mp4",
+   "date": "2026-11-17",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "A side character enters too early, from the wrong side",
+   "criterion": "staging (plan rule)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "b3-pause",
+   "path": "films/reel-03-*/renders/part1_base_v3.mp4",
+   "date": "2026-11-17",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "A pause is needed after a key word",
+   "criterion": "pacing (voice timing)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "b3-cast",
+   "path": "films/reel-03-*/renders/part1_base_v3.mp4",
+   "date": "2026-11-17",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "A second character must read as a different person; faces and expressions need refining",
+   "criterion": "face crops (not built)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "b3-depth",
+   "path": "films/reel-03-*/renders/part1_base_v3.mp4",
+   "date": "2026-11-17",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Wants lighting everywhere, deep frames and life in every part",
+   "criterion": "I4 depth",
+   "instruments": [
+    "I4"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "b3-ending",
+   "path": "films/reel-03-*/renders/part1_base_v3.mp4",
+   "date": "2026-11-17",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "The final choice should be an option card and slower",
+   "criterion": "E4 read held",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "b3-face",
+   "path": "films/reel-03-*/renders/part1_base_v3.mp4",
+   "date": "2026-11-17",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "One facial expression looks odd",
+   "criterion": "face crops (not built)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "b5-skip",
+   "path": "films/reel-03-*/renders/part1_base_v5.mp4",
+   "date": "2026-11-18",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "Skip rate 30 percent: hook and content not good enough",
+   "criterion": "S1 hook / P3 motion",
+   "instruments": [
+    "P3"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "d4-light",
+   "path": "films/reel-03-*/renders/part2_draft_v4.mp4",
+   "date": "2026-11-18",
+   "source": "user note",
+   "verdict": "rejected 2/10",
+   "note": "Animation, lighting and depth very bad in every scene",
+   "criterion": "I1 tone range",
+   "instruments": [
+    "I1"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "d4-choppy",
+   "path": "films/reel-03-*/renders/part2_draft_v4.mp4",
+   "date": "2026-11-18",
+   "source": "user note",
+   "verdict": "rejected 2/10",
+   "note": "The roof animation is basic and choppy",
+   "criterion": "M1 smooth motion",
+   "instruments": [
+    "M1"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "d4-photo",
+   "path": "films/reel-03-*/renders/part2_draft_v4.mp4",
+   "date": "2026-11-18",
+   "source": "user note",
+   "verdict": "rejected 2/10",
+   "note": "A photo insert looks flat",
+   "criterion": "I2 light on a face",
+   "instruments": [
+    "I2"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "d4-staging",
+   "path": "films/reel-03-*/renders/part2_draft_v4.mp4",
+   "date": "2026-11-18",
+   "source": "user note",
+   "verdict": "rejected 2/10",
+   "note": "A key prop is hidden; a character appears from nowhere; an interior looks empty",
+   "criterion": "E1 readability",
+   "instruments": [
+    "E1"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "d4-pace",
+   "path": "films/reel-03-*/renders/part2_draft_v4.mp4",
+   "date": "2026-11-18",
+   "source": "user note",
+   "verdict": "rejected 2/10",
+   "note": "Pacing, sound effects and picture-to-words match need work",
+   "criterion": "E3/A4",
+   "instruments": [
+    "E3",
+    "A4"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "m2-roof",
+   "path": "films/reel-03-*/renders/p2_m1_m2.mp4",
+   "date": "2026-11-18",
+   "source": "user note",
+   "verdict": "accepted (the bar)",
+   "note": "The new set looks far better; approved",
+   "criterion": "accepted render",
+   "instruments": [
+    "I1",
+    "M1",
+    "V4"
+   ],
+   "expect": "pass"
+  },
+  {
+   "id": "m2-rail",
+   "path": "films/reel-03-*/renders/p2_m1_m2.mp4",
+   "date": "2026-11-18",
+   "source": "user note",
+   "verdict": "accepted with one fault",
+   "note": "A character passes through an intact barrier",
+   "criterion": "M7 interpenetration",
+   "instruments": [
+    "M7"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "a1-rating",
+   "path": "films/reel-03-*/renders/p2_m2_v1.mp4",
+   "date": "2026-11-18",
+   "source": "user note",
+   "verdict": "accepted 6/10",
+   "note": "Much better than the 2/10 draft; go on",
+   "criterion": "accepted render",
+   "instruments": [
+    "I1",
+    "M1",
+    "V4"
+   ],
+   "expect": "pass"
+  },
+  {
+   "id": "a5-rating",
+   "path": "films/reel-03-*/renders/p2_m2_v5.mp4",
+   "date": "2026-11-19",
+   "source": "user note",
+   "verdict": "accepted",
+   "note": "Good enough",
+   "criterion": "accepted render",
+   "instruments": [
+    "I1",
+    "M1",
+    "V4"
+   ],
+   "expect": "pass"
+  },
+  {
+   "id": "a5-voice",
+   "path": "films/reel-03-*/renders/p2_m2_v5.mp4",
+   "date": "2026-11-19",
+   "source": "user note",
+   "verdict": "accepted, to improve",
+   "note": "Voice is monotone",
+   "criterion": "A5 voice variety",
+   "instruments": [
+    "A5"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "a5-choppy",
+   "path": "films/reel-03-*/renders/p2_m2_v5.mp4",
+   "date": "2026-11-19",
+   "source": "user note",
+   "verdict": "accepted, to improve",
+   "note": "Character animation too choppy",
+   "criterion": "M1 smooth motion",
+   "instruments": [
+    "M1"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "a5-faces",
+   "path": "films/reel-03-*/renders/p2_m2_v5.mp4",
+   "date": "2026-11-19",
+   "source": "user note",
+   "verdict": "accepted, to improve",
+   "note": "Expressions and emotion are weak",
+   "criterion": "face crops (not built)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "lookA-A3",
+   "path": "agency/workspace/looks/A3.mp4",
+   "date": "2026-11-22",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "All look candidates rejected: animation very bad",
+   "criterion": "finished look (judged by eye)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "lookA-A6",
+   "path": "agency/workspace/looks/A6.mp4",
+   "date": "2026-11-22",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "All look candidates rejected: animation very bad",
+   "criterion": "finished look (judged by eye)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "look-B",
+   "path": "agency/workspace/looks/B.mp4",
+   "date": "2026-11-22",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "All look candidates rejected: animation very bad",
+   "criterion": "finished look (judged by eye)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "look-C",
+   "path": "agency/workspace/looks/C.mp4",
+   "date": "2026-11-22",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "All look candidates rejected: animation very bad",
+   "criterion": "M1 smooth motion",
+   "instruments": [
+    "M1"
+   ],
+   "expect": "fail",
+   "known_miss": "look C passes motion"
+  },
+  {
+   "id": "px-kettle-grid",
+   "path": "agency/workspace/pixel/kettle/v2/kettle_v2.mp4",
+   "date": "2026-11-23",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Motion better; pixel grid too fine",
+   "criterion": "pixel grid size (no target set)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "px-kettle-sfx",
+   "path": "agency/workspace/pixel/kettle/v2/kettle_v2.mp4",
+   "date": "2026-11-23",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Sound effects need a lot of improvement",
+   "criterion": "A6 sounds good",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "px-octopus-grid",
+   "path": "agency/workspace/pixel/octopus/v2/octopus_v2.mp4",
+   "date": "2026-11-23",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Motion better; pixel grid too fine",
+   "criterion": "pixel grid size (no target set)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "px-octopus-sfx",
+   "path": "agency/workspace/pixel/octopus/v2/octopus_v2.mp4",
+   "date": "2026-11-23",
+   "source": "user note",
+   "verdict": "mixed",
+   "note": "Sound effects need a lot of improvement",
+   "criterion": "A6 sounds good",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "look2-L1",
+   "path": "agency/workspace/looks2/L1.mp4",
+   "date": "2026-11-23",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "No finished look or depth; light and shadows missing; eyes unequal",
+   "criterion": "I2/I3/I4 light, contact, depth",
+   "instruments": [
+    "I2",
+    "I3",
+    "I4"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "look2-L2",
+   "path": "agency/workspace/looks2/L2.mp4",
+   "date": "2026-11-23",
+   "source": "user note",
+   "verdict": "rejected (preferred of the set)",
+   "note": "No finished look or depth; light and shadows missing; eyes unequal",
+   "criterion": "I2/I3/I4 light, contact, depth",
+   "instruments": [
+    "I2",
+    "I3",
+    "I4"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "look2-L3",
+   "path": "agency/workspace/looks2/L3.mp4",
+   "date": "2026-11-23",
+   "source": "user note",
+   "verdict": "rejected (preferred of the set)",
+   "note": "No finished look or depth; light and shadows missing; eyes unequal",
+   "criterion": "I2/I3/I4 light, contact, depth",
+   "instruments": [
+    "I2",
+    "I3",
+    "I4"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "look2-L4",
+   "path": "agency/workspace/looks2/L4.mp4",
+   "date": "2026-11-23",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "No finished look or depth; light and shadows missing; eyes unequal",
+   "criterion": "I2/I3/I4 light, contact, depth",
+   "instruments": [
+    "I2",
+    "I3",
+    "I4"
+   ],
+   "expect": "fail"
+  },
+  {
+   "id": "fix2-shade",
+   "path": "agency/workspace/looks3/fix2/M3.mp4",
+   "date": "2026-11-24",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "Shading very bad; the object's base is undefined",
+   "criterion": "tone-band shape on the body",
+   "instruments": [
+    "straight_edge"
+   ],
+   "expect": "fail",
+   "frames": "agency/workspace/looks3/fix2/_m3work"
+  },
+  {
+   "id": "fix2-spout",
+   "path": "agency/workspace/looks3/fix2/M3.mp4",
+   "date": "2026-11-24",
+   "source": "user note",
+   "verdict": "rejected",
+   "note": "A part does not join the body cleanly",
+   "criterion": "form (judged by eye)",
+   "instruments": [],
+   "expect": "fail"
+  },
+  {
+   "id": "fix5-edge",
+   "path": "agency/workspace/looks3/fix5/M3.mp4",
+   "date": "2026-11-27",
+   "source": "film-critic, ROADMAP A29",
+   "verdict": "rejected",
+   "note": "Hard vertical tone edge through the face",
+   "criterion": "straight_edge (ROADMAP A29)",
+   "instruments": [
+    "straight_edge"
+   ],
+   "expect": "fail",
+   "frames": "agency/workspace/looks3/fix5/_m3work",
+   "known_miss": "fix5 passes straight_edge (A29)"
+  },
+  {
+   "id": "fix5-face",
+   "path": "agency/workspace/looks3/fix5/M3.mp4",
+   "date": "2026-11-27",
+   "source": "film-critic, ROADMAP A29",
+   "verdict": "rejected",
+   "note": "Body reads as flat tone slices across the face",
+   "criterion": "face tone (ROADMAP A29)",
+   "instruments": [
+    "face_tone"
+   ],
+   "expect": "fail",
+   "frames": "agency/workspace/looks3/fix5/_m3work"
+  },
+  {
+   "id": "fix6-repaint",
+   "path": "agency/workspace/looks3/fix6/M3.mp4",
+   "date": "2026-12-02",
+   "source": "decision, ROADMAP A30",
+   "verdict": "rejected",
+   "note": "Passed its own face check by repainting shade as lit, flattening the body",
+   "criterion": "face tone / no repaint (ROADMAP A30)",
+   "instruments": [
+    "face_tone"
+   ],
+   "expect": "fail",
+   "frames": "agency/workspace/looks3/fix6/_m3work",
+   "known_miss": "fix6 passes the face check (A30)"
+  }
+ ],
+ "ranking": [
+  {
+   "better": "b5-skip",
+   "worse": "d4-light",
+   "why": "the user called draft v4 worse than the first part"
+  },
+  {
+   "better": "a1-rating",
+   "worse": "d4-light",
+   "why": "6/10 against 2/10"
+  },
+  {
+   "better": "m2-roof",
+   "worse": "d4-light",
+   "why": "standard section 0: 6/10 against 2/10"
+  },
+  {
+   "better": "a5-rating",
+   "worse": "a1-rating",
+   "why": "good enough against 6/10"
+  },
+  {
+   "better": "a5-rating",
+   "worse": "d4-light",
+   "why": "accepted against 2/10"
+  },
+  {
+   "better": "px-kettle-grid",
+   "worse": "look-C",
+   "why": "motion called way better after the rejected candidates"
+  },
+  {
+   "better": "look2-L2",
+   "worse": "look2-L1",
+   "why": "preferred of the set"
+  },
+  {
+   "better": "look2-L3",
+   "worse": "look2-L4",
+   "why": "preferred of the set"
+  }
+ ],
+ "unmapped": [
+  {
+   "date": "2026-11-14",
+   "rows": 3,
+   "why": "predates the renders that can be identified"
+  },
+  {
+   "date": "2026-11-15",
+   "rows": 4,
+   "why": "voice and script notes; no single render identified"
+  },
+  {
+   "date": "2026-11-16",
+   "rows": 3,
+   "why": "background, motion-graphic and ending notes; render version not recorded"
+  },
+  {
+   "date": "2026-11-18",
+   "rows": 4,
+   "why": "script and cast notes, not render faults"
+  },
+  {
+   "date": "ERR rows and skill rows",
+   "rows": 4,
+   "why": "faults fixed before a render was kept, or not a user note"
+  }
+ ]
+}
