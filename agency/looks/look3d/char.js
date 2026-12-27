@@ -112,18 +112,28 @@ function patch(o, surf, w, v0, v1, d) {
 // The open eye is one patch whose outline IS the lid edge: two curves that always share their end points and leave them
 // vertically, so it is a closed smooth oval at every lid position, and the lash is a stroke on that same curve.
 const eyeDome = (x, y) => 0.04 * Math.sqrt(Math.max(0, 1 - x * x - y * y));
-function eyeShape({ c, hp, ht, lift }) {
-  const meet = -0.2 + 0.34 * hp, arc = 0.34 - 0.88 * hp;               // closing bends towards a sleepy U or a happy arch
-  // bend late: half-way is a squeezed oval, never a flat lid
-  const mid = (x) => c * meet + c ** 4 * arc * x * x, R = (x) => Math.sqrt(Math.max(0, 1 - x * x));
-  return { top: (x) => mid(x) + (1 - c) * R(x) * ht, bot: (x) => mid(x) - (1 - c) * (R(x) - lift * (1 - x * x) ** 2) };
+// One continuous lid path, u = 0 open ... 1 shut: both lids converge on a near-flat line (p), which then bends into its
+// closed form (b), the happy arch (hp = 1) or the sleepy U. The lower lid rises curved, so no in-between is a flat half-lid.
+function eyeShape({ u, hp, ht, lift }) {
+  const L = (a, b) => a + (b - a) * hp;
+  const v = Math.min(1, u / 0.95);
+  const p = L(Math.min(1, u / 0.85), (v + smooth(0, 1, v)) / 2), b = L(smooth(0.6, 1, u), smooth(0.55, 1, u));
+  const flat = L(-0.05, -0.15), mid = L(-0.2, 0.14), end = L(0.14, -0.40);
+  const T = ht + (flat - ht) * p + (mid - flat) * b, B = -1 + (flat + 1) * p + (mid - flat) * b;
+  const e = flat * p - L(0, 0.62) * Math.sin(Math.PI * p) * (1 - b) + (end - flat) * b, w = Math.max(p * p * p, b);
+  const S = (x) => Math.sqrt(Math.max(0, 1 - x * x)) * (1 - w) + (1 - x * x) * w;
+  const top = (x) => e + (T - e) * S(x), cheek = L(0, 0.52) * 4 * p * (1 - p);   // the cheek pushes the lower lid up in a curve
+  const bot = (x) => Math.min(top(x), e + (B + cheek - e) * S(x) + (1 - p) * lift * (1 - x * x) ** 2);
+  return { p, gap: top(0) - bot(0), top, bot };
 }
 function eyeBall(surf, mat, cx, cy, rx, ry) {
   const g = new THREE.PlaneGeometry(2, 2, 72, 32); g.setAttribute('eyeP', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
   const base = Float32Array.from(g.attributes.position.array), q = new THREE.Vector3(), n0 = new THREE.Vector3(), n1 = new THREE.Vector3();
-  g.userData.shape = ({ top, bot }) => { const p = g.attributes.position, e = g.attributes.eyeP, n = g.attributes.normal;
+  g.userData.shape = ({ top, bot, p: shut }) => { const dome = (x, y) => (1 - shut) * eyeDome(x, y);
+    // (the dome flattens as the eye shuts, so it stays under the strokes)
+    const p = g.attributes.position, e = g.attributes.eyeP, n = g.attributes.normal;
     for (let i = 0; i < p.count; i++) { const x = Math.sin(base[i * 3] * Math.PI / 2), lo = bot(x), y = lo + (top(x) - lo) * (base[i * 3 + 1] * 0.5 + 0.5);
-      const u = cx + x * rx, v = cy + y * ry; surf(u, v, 0.008 + eyeDome(x, y), q); p.setXYZ(i, q.x, q.y, q.z); e.setXYZ(i, x, y, 0.1 + eyeDome(x, y));
+      const u = cx + x * rx, v = cy + y * ry; surf(u, v, 0.008 + dome(x, y), q); p.setXYZ(i, q.x, q.y, q.z); e.setXYZ(i, x, y, 0.1 + eyeDome(x, y));
       surf(u, v, 0, n0); surf(u, v, 0.05, n1); n1.sub(n0).normalize(); n1.x += 0.45 * x; n1.y += 0.45 * y; n1.normalize(); n.setXYZ(i, n1.x, n1.y, n1.z); }
     p.needsUpdate = e.needsUpdate = n.needsUpdate = true; };
   return new THREE.Mesh(g, mat);
@@ -148,13 +158,17 @@ export function makeFace(cfg, M) {
   const red = (col, k) => new THREE.MeshStandardMaterial({ color: hex(col), roughness: 0.6, emissive: hex(col), emissiveIntensity: k });
   const inner = part(red('#6e1a18', 0.18)), tongue = part(red('#e4606c', 0.16));
   // blush: lit like the skin; the one on the shaded side gets more self-light so the two read as a pair
+  const cheeks = [];
   for (const side of [-1, 1]) { const lit = side < 0;
     const bm = new THREE.MeshLambertMaterial({ color: hex(lit ? '#ff2f52' : '#ff4a62'), transparent: true, depthWrite: false, opacity: lit ? 0.46 : 0.54, emissive: hex(lit ? '#ff2f52' : '#ff4a62'), emissiveIntensity: (sleeper ? 0.2 : 0.05) + (lit ? 0 : 0.16), alphaMap: radialAlpha() });
-    part(bm, mapGeometry(new THREE.PlaneGeometry(2, 2, 32, 24), surf, (p) => [side * (eyeX + rx * 1.15) + p.x * rx * 1.1, eyeY - ry * 1.42 + p.y * ry * 0.66, 0.006])); }
+    const o = part(bm, new THREE.BufferGeometry());
+    o.place = (k) => { const key = k.toFixed(3); if (o.key === key) return; o.key = key; o.geometry.dispose();   // a raised cheek: up and a little fuller
+      o.geometry = mapGeometry(new THREE.PlaneGeometry(2, 2, 32, 24), surf, (p) => [side * (eyeX + rx * 1.15) + p.x * rx * 1.1 * (1 + 0.08 * k), eyeY - ry * 1.42 + 0.028 * k + p.y * ry * 0.66, 0.006]); };
+    o.place(0); cheeks.push(o); }
 
   g.pose = (P) => {
+    for (const o of cheeks) o.place(P.cheer ?? 0);
     const happy = P.happy ?? 0, closed = sleeper ? 1 : Math.max(P.blink, happy), hp = happy / Math.max(closed, 1e-3);
-    const k = smooth(0.2, 0.8, closed), c = k > 0.68 ? 1 : k;           // one in-between frame at most, and no near-shut slit with white specks
     const b = P.brow ?? 0, pl = P.pleased ?? 0, sq = P.squint ?? 0;
     for (const { uni, side, lash, ball, rim } of eyes) {
       const cx = side * eyeX;
@@ -164,12 +178,12 @@ export function makeFace(cfg, M) {
       }
       uni.gaze.value.set(P.gazeX ?? 0, P.gazeY ?? 0);
       const ht = 0.92 - 0.24 * sq + 0.14 * (P.wide ?? 0), lift = 0.04 * pl + 0.20 * sq;
-      const sh = eyeShape({ c, hp, ht, lift }), key = `${c.toFixed(4)}_${hp.toFixed(3)}_${ht.toFixed(3)}_${lift.toFixed(3)}`;
-      ball.visible = rim.visible = c < 0.999;
+      const sh = eyeShape({ u: closed, hp, ht, lift }), key = `${closed.toFixed(4)}_${hp.toFixed(3)}_${ht.toFixed(3)}_${lift.toFixed(3)}`;
+      ball.visible = sh.gap > 0.13; rim.visible = sh.p < 0.995;      // the two strokes cover a narrower slit, without specks
       if (ball.visible && ball.key !== key) { ball.key = key; ball.geometry.userData.shape(sh); }
-      const edge = (f, extra) => () => span(32, (a) => { const x = Math.sin(a * Math.PI / 2), y = f(x); return [cx + x * rx, eyeY + y * ry, 0.014 + (1 - c) * eyeDome(x, y) + extra]; });
-      setStroke(lash, key, edge(sh.top, 0.002), 0.0165 + 0.0045 * c, 0.55);
-      if (rim.visible) setStroke(rim, key, edge(sh.bot, 0), 0.0075, 1);
+      const edge = (f, extra) => () => span(32, (a) => { const x = Math.sin(a * Math.PI / 2), y = f(x); return [cx + x * rx, eyeY + y * ry, 0.014 + (1 - sh.p) * eyeDome(x, y) + extra]; });
+      setStroke(lash, key, edge(sh.top, 0.002), 0.0165 + 0.0045 * sh.p, 0.55);
+      if (rim.visible) setStroke(rim, key, edge(sh.bot, 0), 0.0075 + 0.0045 * sh.p * hp, 1);
     }
     // brows: clean parabolas; a = +1 is the outer end
     const h = (sleeper ? 0.032 : 0.048) + 0.2 * b, tilt = (sleeper ? 0.012 : 0.008) - 0.04 * sq;
@@ -230,6 +244,49 @@ export function footMatrix(group, x, y, z, yaw, s, lean, nod) {
 const PROFILE = [[0.0, 0.0], [0.62, 0.0], [0.77, 0.008], [0.805, 0.06], [0.79, 0.115], [0.835, 0.135], [0.97, 0.24], [1.07, 0.46], [1.095, 0.70], [1.06, 0.95], [0.955, 1.19], [0.81, 1.37], [0.66, 1.475], [0.585, 1.505], [0.56, 1.545], [0.53, 1.55], [0.50, 1.52], [0.0, 1.50]];
 export const BASE_TOP = 0.245;
 
+// The blend between spout and body: for each angle round the spout a curve that leaves the tube along the tube and lands
+// on the body along the body. Rebuilt as the spout wobbles.
+function spoutFillet(curve, rad, pivot, mat, W = 0.13) {
+  const body = latheSurface(PROFILE), NA = 128, NS = 20, Z = new THREE.Vector3(0, 0, 1);
+  const g = new THREE.PlaneGeometry(1, 1, NA, NS), o = mesh(g, mat); o.key = null; o.frustumCulled = false;
+  // texture coordinates at the body's own density (the plane's 0..1 would stretch the grain into streaks)
+  for (let i = 0; i <= NS; i++) for (let j = 0; j <= NA; j++) g.attributes.uv.setXY(i * (NA + 1) + j, j / NA * 0.32, i / NS * 0.11);
+  const radial = (p) => Math.hypot(p.x, p.z), t0 = new THREE.Vector3(), foot = new THREE.Vector3(), probe = new THREE.Vector3();
+  const bodyR = (y) => radial(body(0, y, 0, probe));
+  const onBody = (p, out) => { const a = Math.atan2(p.x, p.z); return body(a * bodyR(p.y), p.y, 0.0015, out); };
+  const nrm = (p) => { const a = Math.atan2(p.x, p.z), u = a * bodyR(p.y);
+    return body(u, p.y, 0.05, new THREE.Vector3()).sub(body(u, p.y, 0, new THREE.Vector3())).normalize(); };
+  o.pose = (angle) => { const key = angle.toFixed(4); if (o.key === key) return; o.key = key;
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    const tube = (t, a, out) => { const c = curve.getPointAt(t), d = curve.getTangentAt(t), r = rad(t) + 0.0012;
+      const x = c.x - d.y * Math.cos(a) * r, y = c.y + d.x * Math.cos(a) * r;
+      return out.set(pivot.x + x * ca - y * sa, pivot.y + x * sa + y * ca, Math.sin(a) * r); };
+    const exit = (a) => { let lo = 0, hi = 0.9; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; tube(m, a, t0); if (radial(t0) < bodyR(t0.y)) lo = m; else hi = m; } return lo; };
+    const cols = [], len = curve.getLength(), centre = new THREE.Vector3();
+    for (let j = 0; j <= NA; j++) centre.add(tube(exit(j / NA * Math.PI * 2), j / NA * Math.PI * 2, new THREE.Vector3()));
+    centre.divideScalar(NA + 1);
+    const P = g.attributes.position, N = g.attributes.normal;
+    for (let j = 0; j <= NA; j++) { const a = j / NA * Math.PI * 2, t = exit(a), Q = tube(t, a, new THREE.Vector3());
+      const tA = Math.min(1, t + W / len), A = tube(tA, a, new THREE.Vector3()), back = tube(tA - 0.01, a, new THREE.Vector3()).sub(A).normalize();
+      const n = nrm(Q), away = Q.clone().sub(centre); away.addScaledVector(n, -away.dot(n)).normalize();
+      onBody(Q.clone().addScaledVector(away, W), foot); const F = foot.clone();
+      const nF = nrm(F), flat = Q.clone().sub(F); flat.addScaledVector(nF, -flat.dot(nF)).normalize();   // along the body, not the chord into it
+      const P1 = A.clone().addScaledVector(back, 0.6 * A.distanceTo(Q)), P2 = F.clone().addScaledVector(flat, 0.6 * F.distanceTo(Q));
+      cols.push({ A, P1, P2, F, nA: tube(tA, a, new THREE.Vector3()).sub(tube(tA, a + Math.PI, t0).add(A).multiplyScalar(0.5)).normalize(), nF }); }
+    for (let i = 0; i <= NS; i++) for (let j = 0; j <= NA; j++) { const s = i / NS, m = 1 - s, c = cols[j];
+      const v = c.A.clone().multiplyScalar(m * m * m).addScaledVector(c.P1, 3 * m * m * s).addScaledVector(c.P2, 3 * m * s * s).addScaledVector(c.F, s * s * s);
+      P.setXYZ(i * (NA + 1) + j, v.x, v.y, v.z); }
+    g.computeVertexNormals();
+    const v = new THREE.Vector3(), w = new THREE.Vector3();
+    for (let i = 0; i <= NS; i++) for (let j = 0; j <= NA; j++) { const k = i * (NA + 1) + j, c = cols[j];
+      v.fromBufferAttribute(N, k); if (v.dot(i < NS / 2 ? c.nA : c.nF) < 0) v.negate();
+      if (i === 0) v.copy(c.nA); if (i === NS) v.copy(c.nF); if (j === 0 || j === NA) v.lerp(w.fromBufferAttribute(N, i * (NA + 1) + NA - j), 0.5).normalize();
+      N.setXYZ(k, v.x, v.y, v.z); }
+    P.needsUpdate = N.needsUpdate = true; g.computeBoundingSphere(); };
+  o.pose(0);
+  return o;
+}
+
 export function makeLead(M) {
   const root = new THREE.Group(); root.matrixAutoUpdate = false;
   root.add(lathe(PROFILE, M.orange, 220, 160));
@@ -244,7 +301,7 @@ export function makeLead(M) {
   const hc = new THREE.CatmullRomCurve3([[-0.84, -0.04, 0], [-0.93, 0.37, 0], [-0.70, 0.83, 0], [-0.30, 1.03, 0], [0, 1.07, 0], [0.30, 1.03, 0], [0.70, 0.83, 0], [0.93, 0.37, 0], [0.84, -0.04, 0]].map((p) => new THREE.Vector3(...p)), false, 'centripetal');
   handle.add(taperTube(hc, (t) => 0.072 + 0.012 * Math.sin(Math.PI * t), M.orangeDeep, 140, 32));
   const grip = new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => hc.getPointAt(0.34 + 0.32 * i / 8)));
-  handle.add(taperTube(grip, (t) => 0.082 + 0.040 * Math.min(1, Math.sin(Math.PI * t) * 3), M.black, 60, 32));
+  handle.add(taperTube(grip, (t) => 0.074 + 0.048 * Math.sqrt(1 - (1 - Math.min(1, Math.min(t, 1 - t) / 0.16)) ** 2), M.black, 200, 64));
   for (const s of [-1, 1]) {
     const mount = new THREE.Group(); mount.position.set(s * 0.84, 1.29, -0.04); mount.rotation.z = -s * 0.75; root.add(mount);
     mount.add(mesh(new THREE.CylinderGeometry(0.115, 0.15, 0.13, 48), M.orangeDeep, 0, 0, 0));
@@ -261,6 +318,7 @@ export function makeLead(M) {
   const lip = mesh(new THREE.TorusGeometry(0.118, 0.032, 20, 64), M.orange); lip.position.copy(tip); lip.quaternion.copy(q); spout.add(lip);
   const hole = mesh(new THREE.CircleGeometry(0.112, 48), M.ink); hole.position.copy(tip).addScaledVector(dir, 0.004); hole.quaternion.copy(q); spout.add(hole);
   const tipMark = new THREE.Object3D(); tipMark.position.copy(tip); spout.add(tipMark);
+  const fillet = spoutFillet(sc, rad, spout.position, M.orange); root.add(fillet);
 
   const face = makeFace({ surf: latheSurface(PROFILE), eyeX: 0.335, eyeY: 0.91, rx: 0.182, ry: 0.228, mouthY: 0.535, mouthW: 0.19, browY: 1.225, skin: M.orange }, M);
   root.add(face);
@@ -273,7 +331,7 @@ export function makeLead(M) {
     footMatrix(root, 0.12, BASE_TOP + P.y, 0.0, -0.09, P.s, P.lean, P.nod);
     lid.position.y = 1.545 + Math.max(0, P.lidUp); lid.rotation.z = P.lidTilt; lid.rotation.x = P.lidTilt * 0.5;
     handle.rotation.x = P.handle; handle.rotation.z = -P.handle * 0.05;
-    spout.rotation.z = P.spout;
+    spout.rotation.z = P.spout; fillet.pose(P.spout);
     face.pose(P);
   };
   return { root, lid, marks: { ...marks, lid, spoutTip: tipMark } };

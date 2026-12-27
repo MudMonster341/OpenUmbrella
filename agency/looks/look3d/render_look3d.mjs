@@ -1,5 +1,5 @@
 /* Offline renderer for the look test (same headless-Chrome pattern as ../kitchen/render_kitchen.mjs; installs nothing).
-     node render_look3d.mjs --out <dir> --frames 0-149|0,45,72 --samples N --scale 1|0.5 [--fps 30] [--cpu] --off key_shadow,ao,bloom,haze,mblur,dof,noise,env,steam,paint,decal,displacement [--on caustics] [--shard i/n] [--force]
+     node render_look3d.mjs --out <dir> --frames 0-149|0,45,72 --samples N --scale 1|0.5 [--fps 30] [--cpu] --off key_shadow,ao,bloom,haze,mblur,dof,noise,env,steam,paint,decal,displacement,contact [--on caustics] [--shard i/n] [--force]
    Writes f_0000.png ..., times_*.json (renderer, ms per frame) and telemetry.json (5 s at --fps). Existing frames are skipped.
    Renders on the GPU (ANGLE D3D11) and refuses a software fallback; --cpu selects SwiftShader. --gpu is still accepted. */
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';

@@ -22,10 +22,12 @@ void main(){ vec2 p = vUv*2.0-1.0;
 // The stem: one ribbon that starts in the spout's mouth, so there is never a gap between the kettle and its steam.
 const STEM_FS = FS.slice(0, FS.indexOf('void main')) + `void main(){ float x = vUv.x*2.0-1.0, v = vUv.y;
   float sway = (fb(vec2(v*4.0 - age*2.4, 3.0)) - 0.47)*1.3*smoothstep(0.02, 0.5, v);
-  float across = 1.0 - smoothstep(0.0, 1.0, abs(x - sway*0.6)*1.15);
+  // the plume wanders inside its ribbon and always dies out before the ribbon's edge, with a noisy rim: no straight side
+  float c = clamp(sway*0.6, -0.34, 0.34), rim = (fb(vec2(x*2.6 + c*3.0, v*11.0 - age*4.6)) - 0.47)*0.55;
+  float across = 1.0 - smoothstep(0.0, 1.0, abs(x - c)/(1.0 - abs(c)) + rim*smoothstep(0.03, 0.25, v));
   float wisp = smoothstep(0.24, 0.70, fb(vec2(x*2.2 + sway, v*6.0 - age*3.4)));
   float dens = mix(0.80 + 0.20*wisp, wisp*1.25, smoothstep(0.04, 0.45, v));   // solid at the mouth, breaking up higher
-  float a = across*across*dens*smoothstep(0.0, 0.025, v)*(1.0 - smoothstep(0.30, 1.0, v))*alpha*(1.0 - smoothstep(0.75, 1.0, abs(x)));
+  float a = across*across*dens*smoothstep(0.0, 0.025, v)*(1.0 - smoothstep(0.30, 1.0, v))*alpha*(1.0 - smoothstep(0.90, 1.0, abs(x)));
   gl_FragColor = vec4(mix(colB, colA, clamp(0.75 - 0.35*x, 0.0, 1.0)), a); }`;
 const uniforms = () => ({ alpha: { value: 0 }, seed: { value: 0 }, age: { value: 0 }, colA: { value: new THREE.Color(0.86, 0.95, 1.2) }, colB: { value: new THREE.Color(0.40, 0.50, 0.76) } });
 
@@ -47,7 +49,8 @@ export function makeSteam(tipOf) {
       old.set(0, 0, 0); for (let k = -3; k <= 3; k++) old.addScaledVector(past(t - 0.55 * v + k * 0.06, tmp), (4 - Math.abs(k)) / 16);   // the hop, smoothed
       p.copy(now).lerp(old, 0.65 * smooth(0, 0.7, v));      // the top trails where the mouth was
       p.x += 0.07 * (1 - Math.exp(-v * 7)) + 0.12 * v * v + 0.045 * v * Math.sin(v * 5.0 - t * 4.2);
-      p.y += -0.015 + 0.95 * v; p.z += 0.04; }
+      p.y += -0.015 + 0.95 * v; p.z += 0.04;
+      p.x = Math.max(p.x, now.x + 0.05 * v + 0.06 * v * v); }   // the spout blows to the right: a trail leaning back split the plume in two
     // the ribbon's rows are screen-horizontal, so it cannot fold as long as it always climbs and leans less than 45 degrees
     const step = 0.95 / NS;
     for (let i = 1; i <= NS; i++) { const p = pts[i], q = pts[i - 1]; p.y = Math.max(p.y, q.y + 0.7 * step); p.x = Math.min(q.x + (p.y - q.y), Math.max(q.x - (p.y - q.y), p.x)); }
@@ -66,13 +69,13 @@ export function makeSteam(tipOf) {
       const age = t - b.t; if (age <= 0 || age >= b.life || n >= cards.length) return;
       const u = age / b.life, c = cards[n++], tip = tips[i], [a, bb, cc, d] = b.r;
       const rise = (b.puff ? 0.95 : 0.80) * age + 0.10 * age * age;
-      const side = b.puff ? (a - 0.35) * 0.45 * (1 - Math.exp(-age * 4)) : 0;
-      const curl = Math.sin(age * 3.4 + b.t * 3.1) * 0.17 * u + Math.sin(age * 6.3 + b.t * 7.0) * 0.05 * u;
+      const side = b.puff ? (a - 0.45) * 0.22 * (1 - Math.exp(-age * 4)) : 0;
+      const curl = Math.sin(age * 3.4 + b.t * 3.1) * (b.puff ? 0.24 : 0.17) * u + Math.sin(age * 6.3 + b.t * 7.0) * 0.05 * u;
       const free = smooth(0, 0.42, age), ox = now.x + (tip.x - now.x) * free, oy = now.y + (tip.y - now.y) * free, oz = now.z + (tip.z - now.z) * free;   // young puffs ride the spout
       c.position.set(ox + 0.05 + 0.16 * u * u + curl + side + (cc - 0.5) * 0.08 * u, oy + 0.05 + rise, oz + (bb - 0.5) * 0.4 * u + 0.05);
       const size = (0.20 + 0.70 * Math.pow(u, 0.8)) * (b.puff ? 1.15 : 1);
-      c.scale.set(size, size * 1.25, 1); c.quaternion.copy(camera.quaternion); c.rotateZ((d - 0.5) * 1.2 + (cc - 0.5) * age * 1.4);
-      c.material.uniforms.alpha.value = smooth(0, 0.16, u) * (1 - smooth(0.35, 1, u)) * (b.puff ? 0.45 : 0.55)
+      c.scale.set(size, size * 1.25, 1); c.quaternion.copy(camera.quaternion); c.rotateZ((d - 0.5) * 1.2 + (cc - 0.5) * age * (b.puff ? 3.5 : 1.4));
+      c.material.uniforms.alpha.value = smooth(0, 0.16, u) * (1 - smooth(b.puff ? 0.20 : 0.35, b.puff ? 0.92 : 1, u)) * (b.puff ? 0.45 : 0.55)
         * smooth(-0.12, 0.22, c.position.y - now.y);   // steam left below a kettle in mid-hop reads as a detached puff
       c.material.uniforms.seed.value = a * 40; c.material.uniforms.age.value = age;
       c.visible = true;

@@ -22,7 +22,7 @@ export function chippedPaint(base) {
       { vec3 d = max(vHalf - abs(vLp), 0.0);
         float edge = d.x + d.y + d.z - min(d.x,min(d.y,d.z)) - max(d.x,max(d.y,d.z));     // middle value = distance to an edge
         float n = pn(vW*3.2)*0.70 + pn(vW*9.0)*0.23 + pn(vW*25.0)*0.07;
-        float cx = min(abs(vW.x + 2.78), abs(vW.x + 0.62)), cy = min(abs(vW.y - 1.62), abs(vW.y - 4.55));
+        float cx = min(abs(vW.x + 2.66), abs(vW.x + 0.50)), cy = min(abs(vW.y - 1.62), abs(vW.y - 4.55));
         float corner = 1.0 - smoothstep(0.15, 0.80, length(vec2(cx, cy))), sill = 1.0 - smoothstep(1.55, 1.70, vW.y);
         float wear = max(corner, sill*0.45);
         float v = n + wear*(0.30 + 0.12*(1.0 - smoothstep(0.0, 0.07, edge))) - 0.095;
@@ -137,7 +137,8 @@ export function moonBeam(win) {
   const moteMat = (a) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { k: { value: a } },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
     fragmentShader: `varying vec2 vUv; uniform float k; void main(){ gl_FragColor = vec4(vec3(0.55,0.72,1.0)*k*(1.0 - smoothstep(0.10, 1.0, length(vUv*2.0 - 1.0))), 1.0); }` });
-  const motes = Array.from({ length: 55 }, () => { const s = 0.35 + R() * 2.7, a = (R() * 2 - 1) * 0.8 * (0.40 + 0.12 * s);
+  const motes = Array.from({ length: 45 }, () => { let s, a; do { s = 1.3 + R() * 2.0; a = (R() * 2 - 1) * 0.8 * (0.40 + 0.12 * s); } while (C.x + D.x * s - D.y * a < win.x1 + 0.45);   // none over the window: there they read as stars
+   
     const m = mesh(dot, moteMat(0.07 + 0.40 * R() * R() * R()), C.x + D.x * s - D.y * a, C.y + D.y * s + D.x * a, -1.9 + R() * 0.75);
     m.scale.setScalar(0.018 + 0.030 * R()); m.userData.noShadow = true; g.add(m);
     return { m, x: m.position.x, y: m.position.y, p: R() * 6.3, q: R() * 6.3, v: 0.015 + 0.04 * R() }; });
@@ -146,4 +147,24 @@ export function moonBeam(win) {
     for (const o of motes) o.m.position.set(o.x + 0.045 * Math.sin(t * 0.7 + o.p) + 0.02 * t * (o.p - 3) / 3, o.y - o.v * t + 0.03 * Math.sin(t * 0.9 + o.q), o.m.position.z);
   };
   return g;
+}
+
+// ---- contact occlusion on a surface: a rounded-rectangle footprint (half sizes a, b, corner radius rc) that darkens what lies
+// round it. The falloff is measured in screen pixels (the counter is seen at a grazing angle: about 200 px per unit across
+// and 55 px per unit in depth), so it is as wide in front of an object as beside it.
+export function contactShade(a, b, rc, k, fall, clip = 0) {
+  const mx = 3 * fall / 200, mz = 3 * fall / 55;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(2 * (a + mx), 2 * (b + mz)).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2,
+    uniforms: { ext: { value: new THREE.Vector2(a, b) }, rc: { value: rc }, k: { value: k }, fall: { value: fall }, clip: { value: clip } },
+    vertexShader: `varying vec2 vP; varying vec4 vAxes; void main(){ vP = position.xz; vAxes = vec4(modelMatrix[0].x, modelMatrix[0].z, modelMatrix[2].x, modelMatrix[2].z); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec2 vP; varying vec4 vAxes; uniform vec2 ext; uniform float rc, k, fall, clip;
+      void main(){ if (clip > 0.0 && length(vP) > clip) discard;
+        vec2 core = ext - rc, q = vP - clamp(vP, -core, core); float d = length(q);
+        vec2 out_ = d > rc ? q*(1.0 - rc/d) : vec2(0.0);
+        vec2 w = out_.x*vAxes.xy + out_.y*vAxes.zw;
+        float s = length(w*vec2(200.0, 55.0))/fall;
+        gl_FragColor = vec4(0.0, 0.0, 0.0, k*exp(-s*s)); }` }));
+  m.userData.noShadow = true; m.renderOrder = -1;
+  return m;
 }

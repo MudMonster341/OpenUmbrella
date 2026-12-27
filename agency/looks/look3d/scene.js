@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { buildMaterials, rng, hex } from './materials.js';
 import { makeLead, makeBase, makeSleeper, BASE_TOP } from './char.js';
-import { makeSet, makeGobo, WIN, CLOCK } from './set.js';
+import { makeSet, makeGobo, CLOCK, SLEEP_X, SLEEP_K } from './set.js';
 import { makeSteam } from './steam.js';
 import { makePost } from './post.js';
 import { leadPose, sleeperPose, cameraPose } from './anim.js';
@@ -56,7 +56,13 @@ window.__init = async (c) => {
   if (!off.has('env')) { const env = makeEnv(); for (const k of ['orange', 'orangeDeep', 'black', 'butter', 'cream', 'steel', 'brass', 'mug', 'mugIn', 'tea', 'glass', 'ink']) { M[k].envMap = env; M[k].envMapIntensity = k === 'ink' ? 0.1 : k.startsWith('orange') ? 0.35 : 0.5; } M.env = env; }
   lead = makeLead(M); base = makeBase(M); sleeper = makeSleeper(M, !off.has('decal')); set = makeSet(M, off, KEY_DIR);
   base.root.position.set(0.12, 0, 0);
-  scene.add(set.root, base.root, lead.root, sleeper.root);
+  // the plinth's lower lip turns away from every lamp that could reach it: without this it caught a pale line and hovered
+  { const lip = M.black.clone(); lip.envMap = M.black.envMap; lip.envMapIntensity = M.black.envMapIntensity;
+    lip.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vUp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvUp = (modelMatrix*vec4(position,1.0)).y;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vUp;').replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb *= 0.18 + 0.82*smoothstep(0.012, 0.085, vUp);'); };
+    lip.customProgramCacheKey = () => 'lip'; base.root.children[0].material = lip; }
+  const sleepAt = new THREE.Group(); sleepAt.scale.setScalar(SLEEP_K); sleepAt.position.set(SLEEP_X + 1.72 * SLEEP_K, 0, -0.95 * (1 - SLEEP_K)); sleepAt.add(sleeper.root);   // a little smaller, so its whole face clears the lead
+  scene.add(set.root, base.root, lead.root, sleepAt);
 
   const shadowLight = (color, intensity, size, map, on) => { const l = new THREE.DirectionalLight(color, intensity); l.castShadow = on;
     l.shadow.mapSize.set(map, map); const s = l.shadow.camera; s.left = -size; s.right = size; s.top = size; s.bottom = -size; s.near = 4; s.far = 45;
@@ -104,7 +110,7 @@ window.__frame = (i) => {
     const t = t0 + (off.has('mblur') ? 0 : s.time * 0.5 / FPS);
     const { tg } = pose(t, t0);
     // depth of field: move the eye on a small lens, keep the focal plane pinned
-    const F = camera.position.distanceTo(new THREE.Vector3(0.12, 1.1, 0.9)), a = off.has('dof') ? 0 : 0.125;
+    const F = camera.position.distanceTo(new THREE.Vector3(0.12, 1.1, 0.9)), a = off.has('dof') ? 0 : 0.085;   // wider, and the lens samples show as stipple on bright out-of-focus edges
     const dx = s.lens[0] * a, dy = s.lens[1] * a;
     camera.position.add(new THREE.Vector3(dx, 0, 0).applyQuaternion(camera.quaternion)).add(new THREE.Vector3(0, dy, 0).applyQuaternion(camera.quaternion));
     camera.updateMatrixWorld();

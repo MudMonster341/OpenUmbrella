@@ -223,3 +223,11 @@ Then: the kitchen set in 3D and episode 1 rebuilt in the new look; the Animator 
 
 **Answered by the user, 2026-12-27:** `gh` approved, installed (2.108.0) and logged in; the kitchen series moves fully to 3D (ADR 0020); `v2_compare.py` deleted; the standard may be reworded or made stricter, never lowered. Claude CLI logged in again, valid to 2027-01-25 (use `claude.cmd` in Windows PowerShell: `claude` is a blocked .ps1 there); no headless job has been run since.
 **Open build item:** `regression.py` line 191 should print the 2 s window value.
+
+## Where it stands, 2026-12-27 (afternoon, round 3): start here
+
+- **The renderer uses the GPU now** (ERR-0034): about 1 s a frame at 32 samples, 3.2-3.7 s at 64. Ignore every older time estimate above. Final settings: `node render_look3d.mjs --fps 60 --samples 64 --scale 1 --frames 0-299 --out <new folder>`, about 16-20 minutes, resumable.
+- B5, B4, L1, L3, L4, F2 and F8 are fixed; the evidence is in MEMORY.md, "Look test, round 3".
+- **Critic round 2: FAIL, close** (`agency/workspace/look3d/review/CRITIC_r2.md`). Two builders are fixing it: characters (`char.js`, `anim.js`) and set (the other files, plus `cameraPose` for framing).
+- **Next:** check their crops enlarged; stills and a 60 fps preview into `r4/`; critic round 3; then the cost table on frozen code with nothing else running; the full render; `gradechecks.py`, `motionpack.py`; the critic again. The user reviews after a pass.
+- Production grade also needs the blind A/B (build item 9), which does not exist yet.

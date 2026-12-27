@@ -52,6 +52,11 @@ function springs() {
   return SP;
 }
 
+// linear travel, softened at both ends by m
+const ramp = (a, b, x, m) => { const u = clamp((x - a) / (b - a), 0, 1); return u + m * (u * u * (3 - 2 * u) - u); };
+// the happy eyes: shut over 7 frames of 60, held 0.5 s, reopened over 10
+const joy = (t) => ramp(190.5 / 60, 197.5 / 60, t, 0.5) * (1 - ramp(227 / 60, 237.4 / 60, t, 0.25));
+
 function blink(t, at, close = 0.085, hold = 0.035, open = 0.13) { return smooth(at, at + close, t) * (1 - smooth(at + close + hold, at + close + hold + open, t)); }
 
 export function leadPose(t) {
@@ -59,7 +64,7 @@ export function leadPose(t) {
   const s = stretch(t), y = footY(t);
   const glanceEye = bell(1.00, 1.18, 1.64, 1.80, t), lastLook = bell(4.30, 4.45, 4.85, 5.2, t), glanceBody = bell(1.08, 1.34, 1.62, 1.86, t);
   const lookUp = bell(1.70, 1.92, 2.18, 2.45, t);
-  const pleased = smoother(2.88, 3.40, t);
+  const pleased = smoother(2.88, 3.40, t), cheer = joy(t + 2.5 / 60);   // brows and cheeks lead the lids
   const since = t - T.land;
   const jolt = since > 0 ? Math.exp(-since * 7) * Math.sin(since * 42) : 0;
   return {
@@ -67,13 +72,14 @@ export function leadPose(t) {
     lean: 0.085 * glanceBody - 0.014 * pleased * Math.sin((t - 3) * 2.1) - 0.004 * Math.sin(t * 2.3),
     nod: 0.035 * bell(1.65, 1.95, 2.0, 2.12, t) - 0.025 * bell(2.0, 2.12, 2.2, 2.4, t),
     blink: Math.max(blink(t, 0.45), blink(t, 2.432, 0.066, 0.052, 0.16)),
-    happy: smoother(3.14, 3.30, t) * (1 - smoother(3.83, 3.97, t)),
+    happy: joy(t),
+    cheer,
     gazeX: 1.0 * glanceEye - 0.10 * lastLook,
     gazeY: -0.80 * glanceEye + 0.55 * lookUp + 0.10 * pleased,
     wide: bell(1.95, 2.08, 2.3, 2.45, t),
     squint: bell(1.68, 1.9, 1.96, 2.08, t) * 0.55,
     pleased,
-    brow: 0.04 * bell(1.55, 1.68, 1.76, 1.9, t) - 0.035 * bell(1.76, 1.94, 1.98, 2.08, t) + 0.075 * bell(2.02, 2.14, 2.35, 2.5, t) - 0.03 * bell(2.4, 2.5, 2.6, 2.85, t) + 0.042 * pleased + 0.045 * glanceEye,
+    brow: 0.04 * bell(1.55, 1.68, 1.76, 1.9, t) - 0.035 * bell(1.76, 1.94, 1.98, 2.08, t) + 0.075 * bell(2.02, 2.14, 2.35, 2.5, t) - 0.03 * bell(2.4, 2.5, 2.6, 2.85, t) + 0.042 * pleased + 0.028 * cheer + 0.045 * glanceEye,
     smile: 0.55 + 0.50 * pleased - 0.35 * bell(1.7, 1.95, 2.0, 2.1, t),
     mouthOpen: bell(2.04, 2.18, 2.34, 2.46, t) + 0.55 * smoother(3.05, 3.40, t) * (1 - 0.12 * smoother(3.9, 4.6, t)),
     lidUp: sample(S.lid, t - 0.07) + 0.085 * Math.max(0, ring(t, 0.085, 3.4, 5.5)),
@@ -96,6 +102,6 @@ export function sleeperPose(t) {
 export function cameraPose(t) {
   const u = clamp(t / 5, 0, 1);
   const e = 0.22 * u + 0.78 * u * u * (3 - 2 * u);             // eased, never fully stopped
-  return { dist: 21.2 * (1 - 0.08 * e), yaw: (-3.4 + 6.2 * e) * Math.PI / 180, el: (14.2 - 1.2 * e) * Math.PI / 180,
-    target: [0.16 - 0.05 * e, 1.36 + 0.10 * e, 0] };
+  return { dist: 19.1 * (1 - 0.08 * e), yaw: (-3.4 + 6.2 * e) * Math.PI / 180, el: (14.2 - 1.2 * e) * Math.PI / 180,
+    target: [0.07 - 0.05 * e, 1.62 + 0.10 * e, 0] };
 }
