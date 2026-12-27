@@ -1,6 +1,6 @@
 # Production grade: what it means for our reels, and how we judge it
 
-**PROPOSAL, 2026-12-27. Not adopted.** Nothing here changes a check, gate or GOAL.md until the user says yes. Bars marked
+**ADOPTED 2026-12-27 by the user ("Yes, adopt it") as the standard every reel is graded against.** Adopted on these terms: every new check warns, never blocks, until a planted-fault test and the user-note regression run (§3.6) prove it; then it may block. Changing a bar needs the user's yes. Bars marked
 *provisional* should warn, not block, until the regression run (§3.6) supports them.
 
 ## 0. What I measured first
