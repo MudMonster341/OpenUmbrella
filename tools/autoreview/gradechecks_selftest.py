@@ -1,11 +1,12 @@
 #!/usr/bin/env python
 """Proofs for PRODUCTION_GRADE section 4, items 2-4: planted faults fail, references pass.
 
-    python tools/autoreview/gradechecks_selftest.py
+    python tools/autoreview/gradechecks_selftest.py [--only m1|i1|pack]      (default: all groups)
 
 Needs research/reels/ref3d-* and one of our own renders, films/*/renders/p2_m2_v5.mp4 (both local only).
-Temporary media: agency/workspace/gradechecks/. Exit 1 if any proof does not hold.
+Temporary media: agency/workspace/gradechecks/selftest/<group>/. Exit 1 if any proof does not hold.
 """
+import argparse
 import shutil
 import subprocess
 import sys
@@ -62,7 +63,9 @@ def m1(path, want_warn, name):
     f = r["film"]
     warned = any(s["m1_warn"] for s in r["shots"])
     per = ", ".join("n/a" if s["m1_p95"] is None else f"{s['m1_p95']:.2f}" for s in r["shots"])
-    proof(name, warned == want_warn, f"p95 per shot [{per}], max {f['worst_accel']}, cuts {r['cuts']}, "
+    win = ", ".join("n/a" if s["m1_window_p95"] is None else f"{s['m1_window_p95']:.2f}@{s['m1_window_t0']:.2f}s"
+                    for s in r["shots"])
+    proof(name, warned == want_warn, f"p95 per shot [{per}], worst 2 s window [{win}], max {f['worst_accel']}, cuts {r['cuts']}, "
           f"expected {'warning' if want_warn else 'no warning'}")
 
 
@@ -73,14 +76,7 @@ def i1(path, want_pass, name):
           f"{'pass' if got else 'fail'}, postable {'pass' if f['i1_postable'] else 'fail'}")
 
 
-def main():
-    start = time.time()
-    for p in (PIRATE, RALLY, OURS):
-        if not p.exists():
-            sys.exit(f"missing {p}")
-    shutil.rmtree(WORK, ignore_errors=True)
-    WORK.mkdir(parents=True)
-
+def group_m1():
     # M1: the pirate reference's longest shot (starts 51.6 s), at 2 s and at 4 s
     for dur in (2, 4):
         fr = read(PIRATE, 52.0, dur)
@@ -88,13 +84,16 @@ def main():
         m1(write(f"twos{dur}", [fr[i - i % 2] for i in range(len(fr))]), True, f"M1 pirate {dur}s on twos fails")
         m1(write(f"snap{dur}", snap(fr, len(fr) // 2)), True, f"M1 pirate {dur}s with 3-frame snap fails")
 
-    # I1
+
+def group_i1():
     for tag, src, t0 in (("pirate", PIRATE, 52.0), ("rally", RALLY, 10.0)):
         fr = read(src, t0, 3)
         i1(write(f"i1_{tag}", fr), True, f"I1 {tag} passes")
         i1(write(f"i1_{tag}_curve", fr, "curves=preset=strong_contrast"), False, f"I1 {tag} with contrast curve fails")
     i1(write("i1_ours", read(OURS, 10.0, 3)), False, "I1 p2_m2_v5 clip fails")
 
+
+def group_pack():
     # Motion pack: 12 s, longer than the other clips so the strips cannot cover nearly everything by chance
     fr = read(PIRATE, 46.0, 12)
     dup, sn, obj = 75, 165, 285
@@ -113,6 +112,29 @@ def main():
     covered = {i for w in index["windows"] for i in range(w["first"], w["last"] + 1)}
     print(f"pack strips cover {len(covered)}/{n} frames; cuts found at {index['cuts_frames']}")
 
+
+
+GROUPS = {"m1": (group_m1, (PIRATE,)), "i1": (group_i1, (PIRATE, RALLY, OURS)), "pack": (group_pack, (PIRATE,))}
+
+
+def main():
+    global WORK
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", choices=GROUPS)
+    only = ap.parse_args().only
+    names = [only] if only else list(GROUPS)
+    start = time.time()
+    for p in {p for n in names for p in GROUPS[n][1]}:
+        if not p.exists():
+            sys.exit(f"missing {p}")
+    base = WORK
+    for n in names:
+        WORK = base / n                     # each group clears only its own folder, so groups can run side by side
+        shutil.rmtree(WORK, ignore_errors=True)
+        WORK.mkdir(parents=True)
+        t0 = time.time()
+        GROUPS[n][0]()
+        print(f"group {n}: {time.time() - t0:.1f} s", flush=True)
     print(f"{sum(RESULTS)}/{len(RESULTS)} proofs hold, {time.time() - start:.1f} s")
     sys.exit(0 if all(RESULTS) else 1)
 

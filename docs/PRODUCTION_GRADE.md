@@ -19,7 +19,10 @@ the user has rated. The script is scratch code and not committed.
 | part1_base_v5 | 12 / 248 | 1.60 | 20.9 | posted, 30% skip |
 
 *Relative flow acceleration* = mean |flow(t+1) − flow(t)| ÷ (mean |flow| + 1 px). High means motion changes abruptly
-between frames.
+between frames. **Units (clarified 2026-12-27):** flow is measured at 240x426 and scaled to 1080-wide pixels before the
++1 px is added. **The table above did not leave cuts out.** With the frames at each cut masked, the pirate reference is
+0.39 and p2_m2_v5 is 1.14-1.16; the rally (1.02) and look C (0.69) do not change. So part of the gap in point 1 below was
+editing. The check masks cuts and scores each shot alone.
 
 1. **Two measures separate the references from us.** Tone range: the references roll off (p2 ≥ 17, p98 ≤ 233), while
    every one of our 3D renders clips. Flow acceleration: 0.60-1.02 for the references, 1.44-1.60 for ours.
@@ -59,7 +62,7 @@ nothing later breaks that impression. **Critic** = no instrument exists yet, so 
 
 | # | Criterion | Measure | Production bar |
 |---|---|---|---|
-| M1 | Smooth, not choppy | image: relative flow acceleration p95 per shot; **T** per-joint jerk p99 (character heights/s³) | flow ≤ 1.0 *provisional*; jerk set from the character reference |
+| M1 | Smooth, not choppy | image: relative flow acceleration p95 per shot, cuts masked, **and in every 2 s window inside a shot** (added 2026-12-27: over a 4 s shot the p95 misses a 3-frame snap, 0.30; over 2 s it catches it, 1.77); **T** per-joint jerk p99 (character heights/s³) | flow ≤ 1.0 *provisional*, in both; a low score on a mostly still frame proves nothing, so the strips must be read too; jerk set from the character reference |
 | M2 | Ease and spacing | **T** speed over the first and last 10% of each move ÷ peak speed | ≤ 40% at both ends unless the move is tagged as a hit |
 | M3 | Anticipation | **T** before each move > 1 height/s, a counter-move within the previous 3-12 frames (60 fps) | ≥ 80% of big moves |
 | M4 | Follow-through, overlap, secondary motion | **T** lag of the speed-curve cross-correlation, parent → child (hip→chest→head, shoulder→hand, body→hair/ears) | child lags 2-8 frames on ≥ 70% of moves; no secondary part frozen while the body moves |
@@ -110,6 +113,12 @@ is a proxy for it.**
 | **Draft**: user sees it, labelled draft | autoreview exit 0; motion pack (§3.1) made and read by the critic |
 | **Postable** | Draft + I1 at p2 ≥ 6 / p98 ≤ 246 + M1 flow ≤ 1.2 + M6-M8 zero + A1-A4 + rubric mean ≥ 2.0 with no 0 + regression set clean + the user watched with sound |
 | **Production** | Postable + every §1 bar + no rubric score below 2 + blind A/B win rate ≥ 40% against the references |
+
+**Fix until it passes (the user, 2026-12-27: "keep fixing till its passed the standard ... keep the standard high").** A
+deliverable goes back for fixes until it meets the bars; the old two-round limit on the critic does not apply here. The user
+reviews after it passes. No bar is lowered to get there: if the user then rejects something that passed, the standard is
+what gets corrected. A silent look test is graded on the look and motion criteria only, and the report lists every
+criterion that no instrument could judge.
 
 **On today's numbers every one of our 3D renders fails I1 and M1 at Postable**, including part1_base_v5, which was
 posted. The bar is stricter than what we have shipped on purpose. Whether to accept that is the user's first decision.

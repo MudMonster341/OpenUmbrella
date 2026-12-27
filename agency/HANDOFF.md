@@ -206,3 +206,20 @@ Read `agency/GOALS.md` first (the user's goal: 50k Instagram followers; mileston
 - **Next:** episode 2 from `films/universe/EPISODES.md` with the same builder (`run_ep.py`, a new `films/universe/ep02/`), critic two rounds, ready.py. Update the style doc §10 (CC0 packs allowed) and the bible (handle on top, day-pad date glyph small). Episodes 4-14 still first-draft.
 - **Look:** the beach test (fix2-fix6) is retired; the look is judged inside the episodes. Shading rule: ball shading from a front three-quarter key, no mask repaint (DECISIONS 2026-12-02).
 
+## Where it stands, 2026-12-27 (evening): the 3D look test, start here
+
+**Done and published** (`8c8739a84` on `code-only`): the look test scene as first judged (`cd87331`), `docs/TECHNIQUES_3D.md`, the regression set (`1b944d2`), the motion pack and warn-only M1/I1 checks (`b412803`), the queue test fix (`12f0048`). The hourly status task is off.
+
+**In progress when this was written:** a Sonnet agent fixing `agency/workspace/look3d/review/CRITIC_r1.md` (B1-B5 blockers, F1-F10) in `agency/looks/look3d/`. Its edits are uncommitted until checked. It writes `r2_stills/`, `r2_seq/` (frames 70-79 and 20-23), `preview_r2.mp4` under `agency/workspace/look3d/`. If that session ended early, `git diff agency/looks/look3d` shows how far it got.
+
+**Next, in order:**
+1. Look at `r2_stills` and `r2_seq` enlarged: the lead's eyes match; no eye through the lids at 75 and 78; the pan rim, whisk and hooks have clean edges; the lemon touches; no shadow edge on the sleeper's face. Then commit and publish.
+2. Machine quiet: the cost table (everything on, then each `--off` item, two repeats), then the full 150-frame render into a NEW folder (the renderer skips existing frames). Unmeasured estimate from the builder: 1.3 to 3.5 h; run it in the background, resumable, two shards.
+3. Measure: `python tools/autoreview/gradechecks.py <mp4>` and `motionpack.py <mp4> --out <dir>`; side-by-sides with `research/reels/ref3d-*/f30`.
+4. Film-critic, then fix and re-judge **until it passes** (the user, 2026-12-27; no round limit; bars are never lowered). The user reviews only after it passes. Grade it with `docs/PRODUCTION_GRADE.md`. A low flow number is not a win here: the frame is mostly still.
+5. MEMORY, ROADMAP, CONTEXT; commit; publish; send the user the clip with its grade and every fault.
+
+Then: the kitchen set in 3D and episode 1 rebuilt in the new look; the Animator stage. Judge upgrades 5 and later are open.
+
+**Answered by the user, 2026-12-27:** `gh` approved, installed (2.108.0) and logged in; the kitchen series moves fully to 3D (ADR 0020); `v2_compare.py` deleted; the standard may be reworded or made stricter, never lowered. Claude CLI logged in again, valid to 2027-01-25 (use `claude.cmd` in Windows PowerShell: `claude` is a blocked .ps1 there); no headless job has been run since.
+**Open build item:** `regression.py` line 191 should print the 2 s window value.
