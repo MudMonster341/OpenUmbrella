@@ -23,8 +23,22 @@ if (new URLSearchParams(location.search).get('cast') !== 'standin') {
     parts = { ...parts, buildLead: c.buildLead, buildSuit: c.buildSuit, buildKid: c.buildKid }; window.__cast = 'cast.js';
   } catch (e) { window.__castError = e.message; }
 }
+if (new URLSearchParams(location.search).get('sets') !== 'standin') {
+  try {
+    const m = await import('./sets.js');
+    const probe = new THREE.Scene(), pr = m.buildProps(THREE, { banner: data.BANNER }); probe.add(m.buildCab(THREE).group, m.buildHouse(THREE, { chain: false }).group, pr.group);
+    renderer.compile(probe, new THREE.PerspectiveCamera()); renderer.render(probe, new THREE.PerspectiveCamera());
+    parts = { ...parts, sets: m }; window.__cast = (window.__cast ?? 'standins') + ' + sets.js';
+  } catch (e) { window.__castError = (window.__castError ?? '') + ' sets: ' + e.message; }
+}
 const out = document.createElement('canvas'); out.width = W; out.height = FH; document.body.appendChild(out); const g = out.getContext('2d');
-const stage = buildStage(THREE, parts, { banner: data.BANNER });
+let ray = null;
+if (new URLSearchParams(location.search).get('hole') === null) {
+  try { const h = await import('./hole.js'); ray = { renderer, hole: h.buildRayHole(THREE, renderer, { bed: false }) }; window.__cast = (window.__cast ?? 'standins') + ' + hole.js'; }
+  catch (e) { window.__castError = (window.__castError ?? '') + ' hole: ' + e.message; }
+}
+try { parts.things = (await import('./props.js')).buildProps(THREE, 1); } catch (e) { window.__castError = (window.__castError ?? '') + ' props: ' + e.message; }
+const stage = buildStage(THREE, parts, { banner: data.BANNER, ray });
 
 function captions(t) {
   for (const c of data.CAPTIONS) {
@@ -36,7 +50,7 @@ function captions(t) {
   }
 }
 window.__frame = (t, label, quality = 0.92) => {
-  stage.apply(data.stateAt(t)); renderer.render(stage.scene, stage.camera);
+  stage.apply({ t, ...data.stateAt(t) }); stage.render(renderer);
   g.drawImage(renderer.domElement, 0, 0); captions(t);
   if (label) { g.font = `bold ${30 * U}px Arial`; g.textAlign = 'left'; g.textBaseline = 'top'; g.fillStyle = '#000'; g.fillRect(0, FH - 40 * U, W, 40 * U); g.fillStyle = '#ff0'; g.fillText(label, 8 * U, FH - 35 * U); }
   return out.toDataURL('image/jpeg', quality).split(',')[1];

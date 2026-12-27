@@ -90,6 +90,20 @@ export function buildStage(T, parts, data = {}) {
   const lineM = flat('#e7e2d4', { emissive: '#554f40' }); const line = mesh(new T.BufferGeometry(), lineM); line.frustumCulled = false;
   const hook = group(); { const h = mesh(new T.ConeGeometry(0.13, 0.36, 8), pew, [0, 0, 0], hook); h.geometry.rotateX(Math.PI / 2); for (const s of [-1, 1]) { const b = box(0.04, 0.04, 0.2, pew, [s * 0.11, 0, -0.04], hook); b.rotation.y = s * 0.6; } }
 
+  // --- the real sets, when given: they take the stand-ins' places inside the same groups ------------------------
+  const R = parts.sets;
+  let cab = null, realHouse = null, props = null;
+  if (R) {
+    cab = R.buildCab(T); for (const c of tug.children) c.visible = false; tug.add(cab.group);
+    realHouse = R.buildHouse(T, { variant: 0, chain: false }); house.clear(); house.add(realHouse.group);
+    props = R.buildProps(T, { banner: data.banner });
+    for (const [holderG, p] of [[safe, props.safe], [cakeIn, props.cake], [banner, props.banner]]) { for (const c of holderG.children) c.visible = false; holderG.add(p.group); p.group.position.set(0, 0, 0); }
+  }
+
+  // --- large lost things for close views of the bed (bear, clock, boat ... from props.js) ------------------------
+  const thingM = flat('#f0b9a6', { flatShading: false, roughness: 0.5, emissive: '#6a2a2a', side: T.DoubleSide });
+  const things = parts.things ? Array.from({ length: 6 }, () => mesh(new T.BufferGeometry(), thingM)) : [];
+
   // --- actors -------------------------------------------------------------------------------------------------
   const lead = parts.buildLead(T), suit = parts.buildSuit(T), kid = parts.buildKid(T), bed = parts.buildBed(T);
   // The black hole is made here and nowhere else: swap the builder (hole.js) through parts.buildHole.
@@ -125,8 +139,9 @@ export function buildStage(T, parts, data = {}) {
       const who = f.who === 'suit' ? suit : lead, a = f.age; if (a < 0 || a > 0.9) continue;
       const tip = who.marks?.spoutTip ?? who.group.getObjectByName('spoutTip'); if (!tip) continue;
       tip.getWorldPosition(tipV); const dir = f.dir ?? [1, 0.6, 0.2];
+      const own = f.who !== 'suit', d = own ? [-0.18, 0.78, 0.45] : dir;
       for (let i = 0; i < 4; i++) { const u = a - i * 0.07; if (u < 0) continue; const k = 1 - Math.exp(-u * 3.5);
-        put(balls, tipV.x + dir[0] * 0.42 * k, tipV.y + dir[1] * 0.42 * k + u * 0.12, tipV.z + dir[2] * 0.42 * k, (0.035 + 0.05 * k) * (1 - clamp((u - 0.45) / 0.4)) * (f.size ?? 1), '#eef2f6'); }
+        put(balls, tipV.x + d[0] * 0.42 * k, tipV.y + d[1] * 0.42 * k + u * 0.12, tipV.z + d[2] * 0.42 * k, (0.03 + 0.04 * k) * (1 - clamp((u - 0.45) / 0.4)) * (f.size ?? 1), '#eef2f6'); }
     }
   }
 
@@ -166,22 +181,23 @@ export function buildStage(T, parts, data = {}) {
       lever.rotation.x = S.tug.lever ?? -0.35; post.visible = true; hull.scale.y = S.tug.hull ?? 1;
       const open = S.tug.belt ?? 0; straps.forEach(({ s, p }) => { p.rotation.y = s * open * 1.9; p.rotation.z = -s * open * 0.7; p.position.y = 0.64 - open * 0.12; });
       buckle.position.y = 0.64 - open * 0.22; clasp.forEach((c, i) => { c.position.x = (i ? 1 : -1) * (0.05 + open * 0.16); });
+      cab?.set({ belt: open, lever: S.tug.lever ?? -0.35, dash: S.tug.dash ?? 0, harpoon: !S.line, beacon: S.tug.beacon ?? 0 });
     }
     const parentOf = (s) => (s?.on === 'tug' ? tug : s?.on === 'house' ? house : undefined);
-    place(house, S.house);
+    place(house, S.house); realHouse?.set({ light: 1, glass: false });
     for (const [name, part] of [['lead', lead], ['suit', suit], ['kid', kid]]) if (place(H[name], S[name], parentOf(S[name]))) { const p = vecs(S[name].pose);
       // cast.js: eyes stop at the edge of the glass as this camera sees them; light shows through the empty suit
       if (name === 'lead') p.keep = Math.atan2(S.cam.pos[0] - S.lead.pos[0] - (S.tug?.pos?.[0] ?? 0), S.cam.pos[2] - S.lead.pos[2] - (S.tug?.pos?.[2] ?? 0)) - (p.yaw ?? 0);
-      if (name === 'suit' && p.hollow !== undefined) p.inner = p.hollow;
+      if (name === 'suit' && p.hollow !== undefined) p.inner = p.hollow ? { k: p.hollow, back: 2.8, sway: -0.15 + 0.4 * Math.sin((S.t ?? 0) * 1.7), color: S.inner ?? '#FFE9DC' } : 0;
       part.set(p); if (name === 'suit') hollow(p.hollow ?? 0); }
     if (place(H.hole, S.hole)) hole.set(S.hole.pose);
     if (place(H.bed, S.bed)) bed.set(S.bed.pose);
-    if (place(cake, S.cake, parentOf(S.cake))) { const sq = S.cake.squash ?? 1; cakeIn.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq)); const f = S.cake.flame ?? 1; flame.visible = f > 0.02; flame.scale.setScalar(Math.max(f, 0.001)); flame.rotation.z = S.cake.bend ?? 0; }
+    if (place(cake, S.cake, parentOf(S.cake))) { const sq = S.cake.squash ?? 1; cakeIn.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq)); const f = S.cake.flame ?? 1; flame.visible = f > 0.02; flame.scale.setScalar(Math.max(f, 0.001)); flame.rotation.z = S.cake.bend ?? 0; props?.cake.set({ flame: f, bend: S.cake.bend ?? 0 }); }
     scene.updateMatrixWorld(true);
     candleLight.intensity = cake.visible && flame.visible ? 1.3 * flame.scale.x : 0;
     if (cake.visible) flame.getWorldPosition(candleLight.position);
     place(safe, S.safe, parentOf(S.safe));
-    if (place(banner, S.banner)) { const r = S.banner.rip ?? 0; banner.position.x -= r * r * 2.6; banner.position.y += r * 1.3; banner.rotation.z += r * 1.5; banner.rotation.y += r * 1.2; }
+    if (place(banner, S.banner)) { const r = S.banner.rip ?? 0; props?.banner.set({ rip: r * 0.6 }); banner.position.x -= r * r * 2.6; banner.position.y += r * 1.3; banner.rotation.z += r * 1.5; banner.rotation.y += r * 1.2; }
 
     let nl = 0; const M = new T.Object3D(), up = new T.Vector3(1, 0, 0), dirV = new T.Vector3();
     const chain = (a, b, sag = 0, size = 1) => {
@@ -218,6 +234,8 @@ export function buildStage(T, parts, data = {}) {
     camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     if (H.hole.visible) hole.view?.(camera.position);
 
+    things.forEach((m, i) => { const q = S.things?.[i]; m.visible = !!q; if (!q) return; m.geometry = parts.things[q.type].geo; m.position.set(...q.pos); m.rotation.set(...(q.rot ?? [0, 0, 0])); m.scale.setScalar(q.scale ?? 1); });
+    state = S;
     for (const g of glows) g.visible = false;
     (S.glows ?? []).forEach((f, i) => { const g = glows[i]; g.visible = true; g.position.set(...f.pos); g.scale.setScalar(f.size); g.material.color.set(f.color); g.material.opacity = f.opacity ?? 0.4; });
     bits.n = 0; balls.n = 0;
@@ -225,5 +243,37 @@ export function buildStage(T, parts, data = {}) {
     puffs(S.puffs);
     for (const P of [bits, balls]) { P.m.count = P.n; P.m.instanceMatrix.needsUpdate = true; P.m.instanceColor.needsUpdate = true; }
   }
-  return { scene, camera, apply };
+  // --- drawing: the light-bent hole (hole.js) first, tone mapped, then the sets and actors over it -----------------
+  let state = null, ray = null;
+  if (data.ray) {
+    const { renderer, hole: rh } = data.ray, size = renderer.getSize(new T.Vector2());
+    const rt = new T.WebGLRenderTarget(size.x, size.y, { type: T.HalfFloatType, depthBuffer: true });
+    const quad = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { tex: { value: rt.texture } },
+      vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `uniform sampler2D tex; varying vec2 v;
+        float soft(float x){ return x < 0.5 ? x : 0.5 + 0.5*(1.0-exp(-(x-0.5)/0.5)); }
+        void main(){ vec3 c = texture2D(tex, v).rgb*1.06; float pk = max(c.r, max(c.g, c.b));
+          c = mix(c*(soft(pk)/max(pk,1e-5)), vec3(soft(c.r), soft(c.g), soft(c.b)), 0.55); c = clamp(c, 0.0, 1.0);
+          vec3 s = mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4))-0.055, step(0.0031308, c)); s = mix(s, s*s*(3.0-2.0*s), 0.2);
+          gl_FragColor = vec4(vec3(0.006,0.007,0.01) + s*vec3(0.93,0.922,0.905), 1.0); }` }));
+    const qs = new T.Scene(); qs.add(quad); const flatCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const W = new T.Vector3(0, 1, 0), F = new T.Vector3(), R = new T.Vector3(), r0 = new T.Vector3(), u0 = new T.Vector3();
+    ray = (rdr, S) => {
+      const unit = S.hole.scale / 2.6, P = camera.position.clone().sub(new T.Vector3(...S.hole.pos)).divideScalar(unit);
+      camera.getWorldDirection(F); R.setFromMatrixColumn(camera.matrixWorld, 0);
+      r0.crossVectors(F, W).normalize(); u0.crossVectors(r0, F);
+      const pose = { ...S.hole.pose, fast: true }; delete pose.gap; if (S.hole.pose.gap?.centre) pose.gap = S.hole.pose.gap;
+      rh.set(pose);
+      rh.render(rt, { pos: P.toArray(), target: P.clone().addScaledVector(F, 10).toArray(), roll: Math.atan2(R.dot(u0), R.dot(r0)), vfov: camera.fov * Math.PI / 180, centre: [0, 0] });
+      rdr.setRenderTarget(null); rdr.render(qs, flatCam);
+    };
+  }
+  function render(renderer) {
+    if (!ray || !state.hole) { renderer.autoClear = true; renderer.render(scene, camera); return; }
+    ray(renderer, state);
+    const bg = scene.background; scene.background = null; H.hole.visible = false;
+    renderer.autoClear = false; renderer.clearDepth(); renderer.render(scene, camera); renderer.autoClear = true;
+    scene.background = bg;
+  }
+  return { scene, camera, apply, render };
 }

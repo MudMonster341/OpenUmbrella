@@ -53,8 +53,10 @@ const s3 = [
 // ---------------------------------------------------------------- sheet 4: close work
 const C = (label, name, pose, o = {}) => ({ label, actors: { [name]: { at: [0, 0, 0], pose } }, look: [0, 0.74, 0], span: 1.0, w: 700, h: 700, az: 0.0, ...o });
 const s4 = [
-  C('spout and breath', 'lead', {}, { look: [0.38, 0.86, 0], span: 0.95, puffs: [{ age: 0.62, id: 1 }] }),
-  C('spout, three-quarter', 'lead', {}, { az: 0.75, look: [0.2, 0.84, 0], span: 0.95, puffs: [{ age: 0.25, id: 3 }] }),
+  C('breath', 'lead', {}, { look: [0.62, 0.90, 0], span: 0.62, puffs: [{ age: 0.22, id: 1, life: 0.85 }] }),
+  C('sigh', 'lead', {}, { look: [0.62, 0.90, 0], span: 0.62, puffs: [{ age: 0.75, id: 3, life: 0.9, kind: 'sigh' }] }),
+  C('laugh', 'lead', {}, { look: [0.62, 0.90, 0], span: 0.62, puffs: [{ age: 0.32, id: 5, life: 0.9, kind: 'laugh' }] }),
+  C('held breath', 'lead', {}, { look: [0.62, 0.90, 0], span: 0.62, puffs: [{ age: 0.30, id: 7, life: 0.9, kind: 'held' }] }),
   C('mittens: open and fist', 'lead', { hands: [[-0.30, 0.42, 0.70], [0.30, 0.42, 0.70]], mitt: ['open', 'fist'] }, { look: [0, 0.48, 0.75], span: 0.80, el: 0.3 }),
   C('mittens: cup and rest', 'lead', { hands: [[-0.30, 0.42, 0.70], [0.30, 0.42, 0.70]], mitt: ['cup', 'rest'] }, { look: [0, 0.48, 0.75], span: 0.80, el: 0.3 }),
   C('icing', 'lead', { icing: 1 }, { look: [0.05, 0.82, 0.2], span: 0.8, az: 0.25 }),
@@ -86,6 +88,7 @@ try {
   page.on('console', (m) => { if (m.type() === 'error' || (/warn/.test(m.type()) && !/X4122|X4008|X3577|Program Info Log/.test(m.text()))) console.log('console.' + m.type(), m.text().slice(0, 1500)); });
   await page.goto(`http://127.0.0.1:${server.address().port}/cast_test.html`, { waitUntil: 'load' });
   await page.waitForFunction('window.__ready === true', { timeout: 60000 });
+  if (process.argv.includes('--measure')) { console.log('measure', JSON.stringify(await page.evaluate(() => window.__measure()))); await browser.close(); process.exit(0); }
   const info = await page.evaluate(() => window.__gl()); if (/swiftshader|software|basic render/i.test(info)) throw new Error('software renderer: ' + info);
   const still = async (job) => { const ms = await page.evaluate((j) => window.__still(j), { samples, ...job, w: Math.round(job.w * (job.flat ? 1 : K)), h: Math.round(job.h * (job.flat ? 1 : K)) }); times.push(ms); if (failed) throw new Error(failed); return ms; };
   const save = async (file, fn = () => window.__png()) => fs.writeFileSync(path.resolve(OUT, file), Buffer.from(await page.evaluate(fn), 'base64'));
@@ -93,7 +96,12 @@ try {
     const w = Math.round(jobs[0].w * K), h = Math.round(jobs[0].h * K); await page.evaluate((a, b) => window.__sheet(a, b), w * cols, h * Math.ceil(jobs.length / cols));
     for (let i = 0; i < jobs.length; i++) { await still(jobs[i]); await page.evaluate((x, y, l) => window.__paste(x, y, l), (i % cols) * w, Math.floor(i / cols) * h, jobs[i].label); }
     await save(file); };
-  if (clip) {   // --clip a-b --frames-dir d : acting clip frames at 30 fps, 540 wide; existing frames are kept
+  const shot8 = opt('--shot8', ''), at = opt('--at', '');
+  if (at) { for (const t of at.split(',')) { times.push(await page.evaluate((t, w, h, n) => window.__shot8(t, w, h, n), +t, 540, 960, samples)); if (failed) throw new Error(failed); await save(`shot8_t${t}.png`, () => window.__tile()); } }
+  else if (shot8) { const [a, b] = shot8.split('-').map(Number), dir = path.join(OUT, 'shot8_frames'), t0 = Date.now(); fs.mkdirSync(dir, { recursive: true });
+    for (let i = a; i <= b && Date.now() - t0 < 180000; i++) { const f = path.join(dir, `f_${String(i).padStart(4, '0')}.png`); if (fs.existsSync(f)) continue;
+      times.push(await page.evaluate((t, w, h, n) => window.__shot8(t, w, h, n), 26.4 + i / 30, 540, 960, +opt('--clip-samples', 8))); if (failed) throw new Error(failed); await save(f, () => window.__tile()); } }
+  else if (clip) {   // --clip a-b --frames-dir d : acting clip frames at 30 fps, 540 wide; existing frames are kept
     const [a, b] = clip.split('-').map(Number), dir = opt('--frames-dir', path.join(OUT, 'clip_frames')), t0 = Date.now(); fs.mkdirSync(dir, { recursive: true });
     for (let i = a; i <= b && Date.now() - t0 < 190000; i++) { const f = path.join(dir, `f_${String(i).padStart(4, '0')}.png`); if (fs.existsSync(f)) continue;
       times.push(await page.evaluate((t, w, h, n) => window.__clip(t, w, h, n), i / 30, 540, 540, +opt('--clip-samples', 8))); if (failed) throw new Error(failed);

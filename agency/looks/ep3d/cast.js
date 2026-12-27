@@ -98,7 +98,7 @@ function makeMats(THREE, env) {
     rubber: std('#34343C', 0.48, { clearcoat: 0.3, clearcoatRoughness: 0.35, envMapIntensity: 0.5 }),
     ink: std('#141216', 0.7, { envMapIntensity: 0.1 }),
     white: std('#EDE9DF', 0.4, { clearcoat: 0.4 }),
-    icing: std('#F7EBD3', 0.20, { clearcoat: 0.9, clearcoatRoughness: 0.08, envMapIntensity: 0.7, emissive: col('#F7EBD3'), emissiveIntensity: 0.07 }),
+    icing: std('#F7EBD3', 0.34, { clearcoat: 0.7, clearcoatRoughness: 0.12, envMapIntensity: 0.7, emissive: col('#F7EBD3'), emissiveIntensity: 0.07 }),
     teal: std('#2E8C94', 0.34, { clearcoat: 0.5 }),
   };
 }
@@ -109,7 +109,7 @@ function glassMaterial(THREE, env, { colour, eyeColour, perimeter, square = 0, l
   const c = new THREE.Color(colour);
   const m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.07, clearcoat: 1, clearcoatRoughness: 0.025, envMap: env, envMapIntensity: 0.85, emissive: c.clone(), emissiveIntensity: lift });
   const uni = { uEye: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uShape: { value: [new THREE.Vector4(), new THREE.Vector4()] },
-    uPer: { value: perimeter }, uEyeCol: { value: new THREE.Color(eyeColour) }, uCore: { value: new THREE.Color(core ?? eyeColour) }, uEdgeCol: { value: new THREE.Color(edgeColour ?? eyeColour) }, uBack: { value: 1 }, uBright: { value: 1 }, uSquare: { value: square }, uHalf: { value: half }, uMidY: { value: midY },
+    uPer: { value: perimeter }, uEyeCol: { value: new THREE.Color(eyeColour) }, uCore: { value: new THREE.Color(core ?? eyeColour) }, uEdgeCol: { value: new THREE.Color(edgeColour ?? eyeColour) }, uBack: { value: 1 }, uSway: { value: 0 }, uTime: { value: 0 }, uBright: { value: 1 }, uSquare: { value: square }, uHalf: { value: half }, uMidY: { value: midY },
     uDepth: { value: depth }, uRim: { value: rim }, uIn: { value: new THREE.Vector2(...inner) }, uHollow: { value: 0 }, uInAz: { value: 1.45 }, uInCol: { value: new THREE.Color(0.62, 0.74, 0.92) }, uLo: { value: 0 }, uHi: { value: 1 } };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uni);
@@ -118,12 +118,12 @@ function glassMaterial(THREE, env, { colour, eyeColour, perimeter, square = 0, l
         vSurf = aSurf; vNrm = objectNormal; vTan = normalize(cross(vec3(0.0,1.0,0.0), objectNormal) + vec3(1e-5,0.0,0.0));
         vCam = (inverse(modelMatrix)*vec4(cameraPosition,1.0)).xyz - position; vObj = position; vMid = (modelViewMatrix*vec4(0.0,uMidY,0.0,1.0)).xyz;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec2 vSurf; varying vec3 vCam, vTan, vNrm, vObj, vMid; uniform float uHalf, uDepth, uRim, uHollow, uInAz, uBack; uniform vec2 uIn; uniform vec3 uInCol, uCore, uEdgeCol; uniform vec4 uEye[2], uShape[2]; uniform float uPer, uBright, uSquare, uLo, uHi; uniform vec3 uEyeCol;
+      varying vec2 vSurf; varying vec3 vCam, vTan, vNrm, vObj, vMid; uniform float uHalf, uDepth, uRim, uHollow, uInAz, uBack, uSway, uTime; uniform vec2 uIn; uniform vec3 uInCol, uCore, uEdgeCol; uniform vec4 uEye[2], uShape[2]; uniform float uPer, uBright, uSquare, uLo, uHi; uniform vec3 uEyeCol;
       float cMask, cShade; float cSpill;
       // the inside of an empty head: an elliptical wall, a floor and a ceiling, lit by what comes in through the glass
       vec3 hollowView(vec3 o, vec3 D){
         float A = uIn.x, B = uIn.y;
-        D = normalize(vec3(D.x, D.y*0.25, D.z));                    // flattened, so a bowed head still shows its back window
+        D = normalize(vec3(D.x, D.y*0.25, D.z));                    // flattened, so a bowed head still shows its back wall
         float lo_ = uLo - 0.35*(uHi - uLo), hi_ = uHi + 0.30*(uHi - uLo);   // the cavity runs on into cap and chin
         float qa = D.x*D.x/(A*A) + D.z*D.z/(B*B), qb = o.x*D.x/(A*A) + o.z*D.z/(B*B), qc = o.x*o.x/(A*A) + o.z*o.z/(B*B) - 1.0, disc = qb*qb - qa*qc;
         vec3 amb = vec3(0.020,0.028,0.046);
@@ -131,24 +131,28 @@ function glassMaterial(THREE, env, { colour, eyeColour, perimeter, square = 0, l
         float t = (-qb + sqrt(disc))/qa, tf = abs(D.y) < 1e-4 ? 1e5 : ((D.y < 0.0 ? lo_ : hi_) - o.y)/D.y;
         bool wall = t <= tf; vec3 q = o + D*min(t, tf);
         float yk = clamp((q.y - lo_)/(hi_ - lo_), 0.0, 1.0), yb = (q.y - uLo)/(uHi - uLo);
-        float back = atan(q.x, -q.z), side = sin(uInAz) < 0.0 ? -1.0 : 1.0;
+        float back = atan(q.x, -q.z), Hh = uHi - uLo;
+        // one small dust mote low in the empty air (never two: a pair reads as eyes)
+        vec3 m = vec3(-0.28*A + 0.20*A*sin(uTime*0.7), uLo + Hh*(0.30 + 0.08*sin(uTime*0.45)), 0.10*B*cos(uTime*0.6));
+        vec3 D0 = normalize(-vCam); float tm = max(dot(m - o, D0), 0.0);
+        float mote = 0.6*exp(-pow(length(m - o - D0*tm)/0.0045, 2.0));
         if (wall) {
-          // one slanting fall of light across a bare shell: hoops, a welded seam, rivets, and nothing else
-          float sl = yb - 0.5 + side*0.42*back;
-          float patch_ = smoothstep(-0.30, -0.22, sl)*(1.0 - smoothstep(0.20, 0.34, sl));
-          float ao = (0.35 + 0.65*smoothstep(0.02, 0.30, yk))*(1.0 - 0.45*smoothstep(0.70, 1.0, yk));
-          float hp = fract(yk*3.0 + 0.5) - 0.5;                                              // hoop ribs: lit on top, shadow below
-          float rib = exp(-pow((hp - 0.035)/0.030, 2.0)) - 0.8*exp(-pow((hp + 0.050)/0.040, 2.0));
-          float seam = 1.0 - smoothstep(0.022, 0.045, abs(back + 0.10*side));
-          float dotd = length(vec2((abs(back + 0.10*side) - 0.13)*0.75*A, (fract(yk*3.0) - 0.5)*(uHi - uLo)/2.2));
-          float riv = 1.0 - smoothstep(0.035*(uHi - uLo), 0.065*(uHi - uLo), dotd);
-          float lum = (0.075 + 0.36*patch_*uBack)*(1.0 + 0.55*rib)*(1.0 - 0.6*seam)*(1.0 - 0.35*riv);
-          return amb*0.5 + uInCol*lum*ao; }
-        // the floor of the helmet: the open neck ring, plainly with nobody in it
-        float r = length(q.xz/uIn);
-        float hole = 1.0 - smoothstep(0.36, 0.42, r), ring = exp(-pow((r - 0.47)/0.045, 2.0));
-        float fl = D.y < 0.0 ? (0.10 + 0.22*uBack*smoothstep(0.2, 0.9, -q.z/uIn.y)) : 0.03;
-        return amb + uInCol*(fl*(1.0 - 0.92*hole) + ring*0.22); }`)
+          // a bare room lit evenly by the lamp behind, crossed by ONE hard shadow edge that slides as the lamp sways
+          float edgeAt = back + 1.25*(yb - 0.5) - 0.45*uSway - 0.62;
+          float shade = smoothstep(-0.018, 0.018, edgeAt);
+          float lum = (0.36 - 0.03*abs(back))*uBack*(1.0 - 0.82*shade) + 0.030;
+          float seam = 1.0 - smoothstep(0.016, 0.030, abs(back - 0.62));                       // one seam, well off centre
+          float hoop = 1.0 - smoothstep(0.018, 0.032, abs(yb - 0.90));                         // one hoop, above eye height
+          lum *= (1.0 - 0.55*seam)*(1.0 - 0.45*hoop)*(1.0 - 0.55*smoothstep(0.80, 0.83, yb + 0.05*back));   // the rim's own shadow: the wall is set well back
+          // the floor, seen a little from above: a darker plane behind a hard junction, and the far lip of the open neck
+          // ring, low and running out of the window, so it is never a shape on its own
+          float onFloor = 1.0 - smoothstep(0.20, 0.23, yb);
+          float rr = length(vec2((back + 0.20)/1.10, (yb + 0.15)/0.25));                     // only the lip's crown shows
+          float collar = smoothstep(0.84, 0.90, rr)*(1.0 - smoothstep(1.00, 1.06, rr));
+          float fl = (0.15 + 0.30*collar - 0.07*(1.0 - smoothstep(0.82, 0.88, rr)))*uBack*(1.0 - 0.6*shade) + 0.02;
+          lum = mix(lum, fl, onFloor);
+          return amb*0.5 + uInCol*(lum + mote*0.3); }
+        return amb + uInCol*0.10*uBack; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 V = normalize(vCam), N = normalize(vNrm);
         float k = uDepth/max(dot(V,N), 0.55);                      // the light sits a little way inside the glass, on its curve
@@ -172,11 +176,17 @@ function glassMaterial(THREE, env, { colour, eyeColour, perimeter, square = 0, l
           float g = smoothstep(0.05, 1.0, rr);                       // 0 at the core, 1 at the rim
           if (a > cMask) { cMask = a; cShade = g; }
           cSpill += E.w*(1.0 - shut)*0.12*exp(-pow(max(round_, 0.0)/(R*0.30), 2.0));               // a breath of light in the glass just round it
-          cSpill += E.w*(1.0 - 0.75*shut)*exp(-x*x/(R*R*1.3))*exp(-max(vSurf.y - uLo, 0.0)/(R*0.20));   // on the inner chin rim only
+          cSpill += (1.0 - uSquare)*E.w*(1.0 - 0.75*shut)*exp(-x*x/(R*R*1.3))*exp(-max(vSurf.y - uLo, 0.0)/(R*0.20));   // on the inner chin rim only
         }
         diffuseColor.rgb *= 0.55 + 0.75*smoothstep(uHi, uLo, p.y);   // the glass is deeper at the top than the bottom
         diffuseColor.rgb *= 1.0 - cMask;
         diffuseColor.rgb *= 1.0 - 0.92*uHollow; }`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+      // an empty helmet is clear glass: no sharp glint that could pass for an eye
+      material.roughness = mix(material.roughness, 0.55, uHollow); material.specularColor *= 1.0 - uHollow; material.specularF90 *= 1.0 - uHollow;
+      #ifdef USE_CLEARCOAT
+      material.clearcoat *= 1.0 - uHollow;
+      #endif`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       { float away = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
         totalEmissiveRadiance *= (1.0 - cMask)*(0.55 + 0.75*smoothstep(uHi, uLo, vSurf.y) + 1.6*pow(away, 3.0));
@@ -189,7 +199,9 @@ function glassMaterial(THREE, env, { colour, eyeColour, perimeter, square = 0, l
         totalEmissiveRadiance += lamp*cMask + uEyeCol*cSpill*0.15*uBright*(1.0 - cMask);
         vec2 q = (-vViewPosition - vMid).xy/uHalf; float gk = q.x*0.80 - q.y*0.60;       // window glints lie over the eyes
         float glint = (1.0 - smoothstep(0.050, 0.062, abs(gk + 0.56))) + 0.7*(1.0 - smoothstep(0.012, 0.022, abs(gk + 0.41)));
-        totalEmissiveRadiance += vec3(0.50, 0.68, 0.90)*glint*0.070*edge*(1.0 - smoothstep(-0.35, 0.10, q.x))*(1.0 - uSquare);
+        totalEmissiveRadiance += vec3(0.50, 0.68, 0.90)*glint*0.070*edge*(1.0 - smoothstep(-0.35, 0.10, q.x))*(1.0 - uSquare)*(1.0 - uHollow);
+        // empty glass: just one thin reflection, up by the rim
+        totalEmissiveRadiance += vec3(0.55, 0.66, 0.85)*uHollow*(1.0 - smoothstep(0.005, 0.009, abs(vSurf.y - uHi + 0.018*(uHi - uLo)/0.18)))*(1.0 - smoothstep(-0.2, 0.3, q.x))*0.35;
         // two slanting reflections that cross wherever the eyes rest: the light is plainly behind them
         float g2 = (1.0 - smoothstep(0.040, 0.056, abs(gk + 0.27))) + 0.55*(1.0 - smoothstep(0.014, 0.026, abs(gk - 0.34)));
         totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(0.50, 0.70, 0.86), g2*(0.030 + 0.42*cMask)*edge*(1.0 - uSquare)*(1.0 - uHollow));
@@ -267,7 +279,7 @@ function setEyes(THREE, mat, P, eyes, defs, { R, mid, lo, hi, maxR, elK, bright 
   u.uLo.value = lo; u.uHi.value = hi; u.uBright.value = 0.92 * bright;
   for (let i = 0; i < 2; i++) {
     const e = { ...EYE0, ...defs[i], ...(eyes?.[i] ?? {}) };
-    const r = Math.min(maxR, R * e.scale), lid = clamp(e.lid, 0, 1.4), pad = (hi - lo) * 0.055;
+    const r = Math.min(maxR, R * e.scale), lid = clamp(e.lid, 0, 1.95), pad = (hi - lo) * 0.055;
     let c = mid + e.el * elK + Math.min(lid, 1) * r * 0.5;
     c = clamp(c, lo + r + pad, hi - Math.max(0, (1 - lid) * r) - pad);
     u.uEye.value[i].set(P.arc(e.az), c, r, bright > 0.01 ? 1 : 0);
@@ -350,8 +362,8 @@ function makeArm(THREE, M, s, side) {
   const mitt = makeMitt(THREE, M, s, side); g.add(mitt);
   const V = THREE.Vector3;
   let last = '';
-  g.userData.pose = (S, target, mode, bodyR, roll, slack = 0, via = null, avoid = []) => {
-    const id = [S.x, S.y, S.z, target.x, target.y, target.z, mode, roll, slack, via && [via.x, via.y, via.z], avoid.map((o) => [o.x, o.y, o.z, o.r])].join();
+  g.userData.pose = (S, target, mode, bodyR, roll, slack = 0, via = null, avoid = [], aim = null) => {
+    const id = [S.x, S.y, S.z, target.x, target.y, target.z, mode, roll, slack, via && [via.x, via.y, via.z], avoid.map((o) => [o.x, o.y, o.z, o.r]), aim && [...aim.y, ...aim.z]].join();
     if (id === last) return; last = id;
     const T = target.clone(), d = T.clone().sub(S);
     const maxL = 1.40 * s; if (d.length() > maxL) { d.setLength(maxL); T.copy(S).add(d); }
@@ -379,6 +391,7 @@ function makeArm(THREE, M, s, side) {
     if (mode === 'flat' || mode === 'pat') { Y.set(tan.x * 0.5, 0, Math.max(0.35, tan.z + 0.5)); Z.set(0, -1, 0); }
     else if (kind === 'open') { Z.set(-side * 0.25, 0, 1); }
     else if (kind === 'cup') { Y.set(-side * 0.45, 0.15, 0.9); Z.set(-side * 0.35, 1, -0.1); }
+    if (aim) { Y.set(...aim.y); Z.set(...aim.z); }
     Y.normalize(); Z.addScaledVector(Y, -Z.dot(Y)).normalize(); const X = new V().crossVectors(Y, Z);
     mitt.position.copy(T); mitt.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
     if (roll) mitt.rotateY(roll);
@@ -419,8 +432,9 @@ function buildFigure(THREE, opts, C) {
     addRivet(root, new V(Math.sin(a) * r, y, Math.cos(a) * r * 0.92), new V(Math.sin(a), -0.1, Math.cos(a) / 0.92)); }
   // feet: stubby boots with a dark sole
   const soleMat = M.rubber, bootMat = M.enamel(C.paint, { chips: C.chips * 0.9 });
+  const feet = [];
   for (const side of [-1, 1]) {
-    const foot = new THREE.Group(); foot.position.set(side * 0.19 * s, 0, 0.095 * s); foot.rotation.y = side * 0.22; root.add(foot);
+    const foot = new THREE.Group(); feet.push(foot); foot.position.set(side * 0.19 * s, 0, 0.095 * s); foot.rotation.y = side * 0.22; root.add(foot);
     const bt = blob(THREE, 0.215 * s, 0.155 * s, 0.30 * s, 0.68, 48); withEdge(THREE, bt, (x, y, z) => smooth(0.75, 1.0, Math.max(Math.abs(x) / (0.107 * s), z / (0.15 * s))) * 0.7);
     foot.add(mk(THREE, bt, bootMat, 0, 0.092 * s, 0));
     foot.add(mk(THREE, blob(THREE, 0.228 * s, 0.062 * s, 0.318 * s, 0.6, 48), soleMat, 0, 0.030 * s, 0.002 * s));
@@ -467,7 +481,7 @@ function buildFigure(THREE, opts, C) {
   const spout = new THREE.Group(); head.add(spout);
   const sp = C.spoutSide, az = sp * 1.45, root0 = onHead(az, 0.070 * s), out = new V(Math.sin(sp * 1.42), 0, Math.cos(sp * 1.42));
   const k = s * (C.spoutK ?? 1), at = (o, u) => root0.clone().addScaledVector(out, o * k).add(new V(0, u * k, 0));
-  const sc = new THREE.CatmullRomCurve3([at(-0.035, -0.008), at(0.0, 0.0), at(0.052, 0.016), at(0.096, 0.060), at(0.124, 0.116)], false, 'centripetal');
+  const sc = new THREE.CatmullRomCurve3([at(-0.035, -0.008), at(0.0, 0.0), at(0.055, 0.016), at(0.100, 0.046), at(0.138, 0.078)], false, 'centripetal');
   const t0 = 0.17, rad = (t) => k * (0.035 + 0.025 * Math.pow(1 - clamp((t - t0) / (1 - t0), 0, 1), 1.6) + 0.030 * Math.exp(-(((t - t0) / 0.085) ** 2)));
   spout.add(mk(THREE, tube(THREE, sc, rad, 72, 40), M.pewter));
   const tip = sc.getPointAt(1), dir = sc.getTangentAt(1), q = new THREE.Quaternion().setFromUnitVectors(new V(0, 0, 1), dir);
@@ -479,7 +493,11 @@ function buildFigure(THREE, opts, C) {
   const brim = hat.children.slice(0, 2).map((o) => { o.updateMatrix(); const g = o.geometry; g.applyMatrix4(o.matrix); o.position.set(0, 0, 0); o.rotation.set(0, 0, 0); return { g, base: Float32Array.from(g.attributes.position.array) }; });
   const elastic = [0, 1].map(() => { const o = mk(THREE, new THREE.BufferGeometry(), M.white); head.add(o); return o; });
   // ---- icing: a smooth mesh lying on glass, bead and chin, with thick rounded edges and drips
-  const icing = mk(THREE, new THREE.BufferGeometry(), M.icing); head.add(icing);
+  const iceMat = M.icing.clone();   // the outline is cut per pixel from a distance field: no stair steps
+  iceMat.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aD; varying float vD;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvD = aD;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vD;').replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vD > 0.0) discard;'); };
+  iceMat.customProgramCacheKey = () => 'castIcing';
+  const icing = mk(THREE, new THREE.BufferGeometry(), iceMat); head.add(icing); icing.castShadow = false;
   const ICE_AZ = [-0.55, 1.05], ICE_Y = [lo - 0.125 * s, lo + 0.14 * s], NU = 220, NV = 150; let iceKey = -1, iceGrid = null;
   const iceSetup = () => { const pos = new Float32Array((NU + 1) * (NV + 1) * 3), nrm = new Float32Array(pos.length), uv = new Float32Array((NU + 1) * (NV + 1) * 2);
     const env_ = Array.from({ length: NV + 1 }, (_, j) => { const y = lerp(...ICE_Y, j / NV); let k = 0, n = 0; for (const q of skin) { const w = Math.exp(-(((q.y - y) / (0.016 * s)) ** 2)); k += w * q.x; n += w; } return k / n; });
@@ -491,19 +509,19 @@ function buildFigure(THREE, opts, C) {
   const iceSet = (amount) => {
     if (amount === iceKey) return; iceKey = amount; icing.visible = amount > 0.001; if (!icing.visible) return;
     iceGrid ??= iceSetup(); const { pos, nrm, uv } = iceGrid;
-    const dabs = [[0.37, lo + 0.014, 0.098], [0.29, lo - 0.002, 0.072], [0.47, lo + 0.002, 0.066], [0.39, lo + 0.070, 0.048], [0.56, lo - 0.012, 0.046]];
-    const drips = [[0.33, lo - 0.040, 0.066, 0.027]];
+    const dabs = [[0.66, lo + 0.088, 0.022], [0.57, lo + 0.066, 0.040], [0.47, lo + 0.040, 0.058], [0.36, lo + 0.014, 0.064], [0.25, lo + 0.004, 0.044], [0.17, lo + 0.012, 0.022]];
+    const drips = [[0.33, lo - 0.052, 0.070, 0.019]];
     const smin = (a, b, k) => { const h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1); return lerp(b, a, h) - k * h * (1 - h); };
-    const out = new Float32Array(pos.length), th = new Float32Array(pos.length / 3);
+    const out = new Float32Array(pos.length), th = new Float32Array(pos.length / 3), sd = new Float32Array(pos.length / 3);
     for (let i = 0; i < th.length; i++) { const u = uv[i * 2], y = uv[i * 2 + 1]; let d = 9;
       dabs.forEach(([a, cy, r], n) => { const g = r * s * smooth(n * 0.07, n * 0.07 + 0.55, amount); if (g > 0.001) d = smin(d, Math.hypot((u - P.arc(a)) * 0.85, (y - cy) * 1.2) - g, 0.028 * s); });
       drips.forEach(([a, cy, L, r]) => { const l = L * s * smooth(0.35, 1, amount); if (l > 0.001) { const t = clamp((cy - y) / l, 0, 1); d = smin(d, Math.hypot(u - P.arc(a), y - (cy - t * l)) - (r + 0.007 * smooth(0.55, 1, t)) * s, 0.020 * s); } });
       const e = clamp(-d / (0.050 * s), 0, 1), heavy = 1 + 0.40 * smooth(lo + 0.05 * s, lo - 0.05 * s, y);   // it sags: thicker low down
-      th[i] = d < 0 ? s * 0.034 * heavy * Math.sqrt(e * (2 - e)) + 0.0012 : Math.max(-0.02, -d * 0.8);
+      sd[i] = d; th[i] = d < 0 ? s * 0.034 * heavy * Math.sqrt(e * (2 - e)) + 0.0016 : 0.0016;
       for (let k = 0; k < 3; k++) out[i * 3 + k] = pos[i * 3 + k] + nrm[i * 3 + k] * th[i]; }
     const idx = []; for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + NU + 1;
-      if (th[a] > 0 || th[a + 1] > 0 || th[b] > 0 || th[b + 1] > 0) idx.push(a, a + 1, b, b, a + 1, b + 1); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out, 3)); g.setIndex(idx); g.computeVertexNormals();
+      if (sd[a] < 0.004 || sd[a + 1] < 0.004 || sd[b] < 0.004 || sd[b + 1] < 0.004) idx.push(a, a + 1, b, b, a + 1, b + 1); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out, 3)); g.setAttribute('aD', new THREE.BufferAttribute(sd, 1)); g.setIndex(idx); g.computeVertexNormals();
     icing.geometry.dispose(); icing.geometry = g;
   };
   // ---- arms
@@ -519,24 +537,30 @@ function buildFigure(THREE, opts, C) {
   const dentCap = (d) => { if (d === dentKey) return; dentKey = d; const p = capGeo.attributes.position, v = new V();
     for (let i = 0; i < p.count; i++) { dentShape(capBase[i * 3], capBase[i * 3 + 1], capBase[i * 3 + 2], d, v); p.setXYZ(i, v.x, v.y, v.z); }
     p.needsUpdate = true; weld(THREE, capGeo); capGeo.computeBoundingSphere(); capMat.userData.uni.uDent.value = d; };
-  const marks = { spoutTip, eyeL: new THREE.Object3D(), eyeR: new THREE.Object3D(), capTop: new THREE.Object3D(), handL: arms[0].userData.mitt, handR: arms[1].userData.mitt, head };
+  const marks = { spoutTip, eyeL: new THREE.Object3D(), eyeR: new THREE.Object3D(), capTop: new THREE.Object3D(), handL: arms[0].userData.mitt, handR: arms[1].userData.mitt, head, hat };
   marks.capTop.position.set(0, H, 0); head.add(marks.capTop, marks.eyeL, marks.eyeR);
 
   const set = (pose = {}) => {
     const awake = C.suit ? clamp(pose.awake ?? 0, 0, 1) : 1, dead = 1 - smooth(0, 1, awake);
     const sq = (pose.squash ?? 1) * (1 - 0.05 * dead), w = 1 / Math.sqrt(sq);
     root.position.set(0, 0, 0); root.rotation.set(pose.pitch ?? 0, pose.yaw ?? 0, -(pose.lean ?? 0), 'YXZ'); root.scale.set(w, sq, w);
+    // feet: with `step` given (-1..1, sign = the side she lunges to) they stay on the ground and that foot steps out
+    { root.updateMatrix(); const inv = root.matrix.clone().invert(), st = pose.step;
+      feet.forEach((f, i) => { const side = i ? 1 : -1, base = new V(side * 0.19 * s, 0, 0.095 * s), q = new THREE.Quaternion().setFromAxisAngle(new V(0, 1, 0), side * 0.22);
+        if (st === undefined) { f.position.copy(base); f.quaternion.copy(q); f.scale.set(1, 1, 1); return; }
+        const lead = side === Math.sign(st) ? clamp(Math.abs(st), 0, 1.2) : 0; base.x += side * 0.085 * s * lead; base.y += 0.055 * s * Math.sin(Math.PI * clamp(lead, 0, 1));
+        new THREE.Matrix4().compose(base, q, new V(1, 1, 1)).premultiply(inv).decompose(f.position, f.quaternion, f.scale); }); }
     const ht = typeof pose.headTilt === 'object' ? pose.headTilt : { z: pose.headTilt ?? 0 };
     head.position.set(0.035 * s * dead, C.headY - 0.022 * s * dead, 0.03 * s * dead);
     head.rotation.set((pose.nod ?? 0) + (ht.x ?? 0) + 0.27 * dead, (ht.y ?? 0) - 0.10 * dead, (ht.z ?? 0) - 0.17 * dead);
     const bright = C.suit ? smooth(0.12, 0.6, awake) : 1;
     const eyes = C.eyes.map((d, i) => { const e = { ...d, ...(pose.eyes?.[i] ?? {}) }; if (pose.eyes?.[i]?.az !== undefined) e.az = spread(e.az);
-      if (C.suit) e.shut = Math.max(e.shut ?? 0, 1 - smooth(0.3, 1, awake));
+      if (C.suit) { const c = 1 - smooth(i ? 0.36 : 0.24, i ? 1 : 0.88, awake); e.lid = (e.lid ?? 0) + (1.95 - (e.lid ?? 0)) * c; }   // eyes open from a slit, the second a beat after the first
       if (pose.keep !== undefined) { const c = pose.keep - (pose.yaw ?? 0) - (ht.y ?? 0); let rel = e.az - c; rel -= TAU * Math.floor(rel / TAU + 0.5); e.az = c + clamp(rel, -C.stop, C.stop); }
       return e; });
     const inner = pose.inner, k = typeof inner === 'number' ? inner : inner?.k;
     const gu = glass.userData.uni; gu.uHollow.value = C.suit ? clamp(k ?? (1 - smooth(0, 0.55, awake)), 0, 1) : clamp(k ?? 0, 0, 1);
-    gu.uInAz.value = inner?.az ?? 1.45; gu.uBack.value = inner?.back ?? 1; gu.uInCol.value.set(inner?.color ?? '#cfdcf5');
+    gu.uInAz.value = inner?.az ?? 1.45; gu.uBack.value = inner?.back ?? 1; gu.uSway.value = inner?.sway ?? -0.15; gu.uTime.value = pose.time ?? inner?.time ?? 0; gu.uInCol.value.set(inner?.color ?? '#cfdcf5');
     const em = setEyes(THREE, glass, P, eyes, C.eyes, { R: C.eyeR, mid: (lo + hi) / 2, lo: lo + 0.017 * s, hi: hi - 0.017 * s, maxR: (hi - lo) * 0.44, elK: 0.22 * s, bright });
     [marks.eyeL, marks.eyeR].forEach((m, i) => onHead(em[i].az, em[i].y, m.position));
     dentCap(clamp(pose.dent ?? 0, 0, 1));
@@ -544,7 +568,7 @@ function buildFigure(THREE, opts, C) {
     const h = pose.hat ?? {}; hat.visible = !!h.on; elastic.forEach((o) => (o.visible = hat.visible));
     if (hat.visible) { const tip2 = h.tip ?? C.hatTip, hx = C.hatX - Math.sin(tip2) * 0.04 * s, d = clamp(pose.dent ?? 0, 0, 1);
       const top = (x, z) => { const v = new V(x, capY(x, z), z); dentShape(v.x, v.y, v.z, d, v); return v.y; };
-      hat.position.set(hx, top(hx, -0.02 * s), -0.02 * s); hat.rotation.set(-0.05, 0.3, tip2, 'ZYX'); hat.updateMatrix();
+      hat.position.set(hx, top(hx, -0.02 * s), -0.02 * s); hat.rotation.set(-0.05, h.twist ?? 0.3, tip2, 'ZYX'); hat.updateMatrix();
       const inv = hat.matrix.clone().invert(), lim = 0.15 * C.hatH, v = new V();
       brim.forEach(({ g, base }) => { const p = g.attributes.position;
         for (let i = 0; i < p.count; i++) { const ly = base[i * 3 + 1]; v.set(base[i * 3], ly, base[i * 3 + 2]);
@@ -565,7 +589,7 @@ function buildFigure(THREE, opts, C) {
       const limp = new V(side * C.limp[0], C.limp[1] + (i ? 0.014 : 0), C.limp[2] + (i ? -0.02 : 0.02)), rest = new V(side * C.rest[0], C.rest[1], C.rest[2]);
       const target = v3(pose.hands?.[i]) ?? limp.lerp(rest, smooth(0, 1, awake));
       const slack = pose.hands?.[i] ? 0 : dead;
-      a.userData.pose(sh, target, pose.mitt?.[i] ?? 'rest', bodyRadius, pose.mittRoll?.[i] ?? side * 0.9 * slack, slack, v3(pose.via?.[i]), pose.avoid ?? []);
+      a.userData.pose(sh, target, pose.mitt?.[i] ?? 'rest', bodyRadius, pose.mittRoll?.[i] ?? side * 0.9 * slack, slack, v3(pose.via?.[i]), pose.avoid ?? [], pose.mittAim?.[i] ?? null);
     });
   };
   set({});
@@ -578,7 +602,7 @@ export function buildLead(THREE, opts = {}) {
   return buildFigure(THREE, opts, {
     s, H, lo, hi, a: 0.5, b: 0.35, n: 2.7, paint: '#AC4434', glass: '#12463F', eyeColour: '#F3F0E6', core: '#FFF3D8', edge: '#B4D2DC', lift: 0.26, chips: 1, sag: 0.030, lid: 0.64, stop: 1.30,
     headY: 0.692, bodyY: 0.112, bodyH: 0.60,
-    body: [[0, 0], [0.24, 0.0], [0.325, 0.012], [0.362, 0.055], [0.368, 0.105], [0.352, 0.140], [0.336, 0.156], [0.350, 0.175], [0.352, 0.25], [0.336, 0.36], [0.305, 0.47], [0.278, 0.545], [0.235, 0.588], [0.14, 0.60], [0, 0.60]],
+    body: [[0, 0], [0.24, 0.0], [0.325, 0.012], [0.362, 0.055], [0.368, 0.105], [0.352, 0.140], [0.336, 0.156], [0.350, 0.175], [0.352, 0.25], [0.336, 0.36], [0.305, 0.47], [0.278, 0.545], [0.235, 0.588], [0.14, 0.60], [0, 0.60]].map(([x, y]) => [x * 0.965, y]),
     chin: [[0, 0], [0.42, 0.0], [0.74, 0.002], [0.875, 0.014], [0.945, 0.042], [0.978, 0.082], [0.99, 0.112], [1.006, 0.128], [0.994, 0.141], [0.95, 0.142]],
     band: [[0.962, 0.130], [0.978, 0.165], [0.995, 0.23], [1.0, 0.295], [0.995, 0.36], [0.978, 0.425], [0.962, 0.460]],
     cap: [[0.95, 0.448], [0.998, 0.449], [1.022, 0.463], [1.012, 0.485], [0.978, 0.500], [0.952, 0.530], [0.902, 0.566], [0.815, 0.597], [0.66, 0.617], [0.42, 0.627], [0.2, 0.630], [0, 0.630]],
@@ -596,16 +620,16 @@ export function buildLead(THREE, opts = {}) {
 
 // ------------------------------------------------------------------ the suit: the same family at half size, rounder, new
 export function buildSuit(THREE, opts = {}) {
-  const s = 0.5, H = 0.455, lo = 0.100, hi = 0.305;
+  const s = 0.5, H = 0.400, lo = 0.088, hi = 0.268;
   return buildFigure(THREE, opts, {
     suit: true, s, H, lo, hi, a: 0.25, b: 0.232, n: 2.0, paint: '#8FC7E8', glass: '#0C1A20', eyeColour: '#FFA51F', core: '#FFC652', edge: '#E57F0C', lift: 0.14, chips: 0, stop: 1.30,
     headY: 0.344, bodyY: 0.054, bodyH: 0.30,
     body: [[0, 0], [0.12, 0.0], [0.165, 0.006], [0.183, 0.028], [0.186, 0.055], [0.178, 0.070], [0.170, 0.078], [0.177, 0.087], [0.178, 0.125], [0.170, 0.18], [0.155, 0.235], [0.140, 0.272], [0.118, 0.294], [0.07, 0.30], [0, 0.30]],
-    chin: [[0, 0], [0.28, 0.002], [0.54, 0.014], [0.74, 0.038], [0.87, 0.064], [0.945, 0.090], [0.962, 0.100], [0.93, 0.103]],
-    band: [[0.945, 0.094], [0.985, 0.125], [1.0, 0.17], [1.002, 0.205], [0.99, 0.245], [0.955, 0.285], [0.92, 0.306]],
-    cap: [[0.90, 0.296], [0.955, 0.298], [0.968, 0.310], [0.935, 0.328], [0.875, 0.363], [0.775, 0.398], [0.63, 0.425], [0.43, 0.443], [0.22, 0.452], [0, 0.455]],
+    chin: [[0, 0.000], [0.28, 0.002], [0.54, 0.012], [0.74, 0.033], [0.87, 0.056], [0.945, 0.079], [0.962, 0.088], [0.93, 0.091]],
+    band: [[0.945, 0.083], [0.985, 0.110], [1.0, 0.150], [1.002, 0.180], [0.99, 0.216], [0.955, 0.251], [0.92, 0.269]],
+    cap: [[0.90, 0.260], [0.955, 0.262], [0.968, 0.273], [0.935, 0.289], [0.875, 0.319], [0.775, 0.350], [0.63, 0.374], [0.43, 0.390], [0.22, 0.398], [0, 0.400]],
     beadLo: 0.968, beadHi: 0.940, spoutSide: -1, spoutK: 1.35,
-    eyeR: 0.058, eyes: [{ az: -0.52, lid: 0 }, { az: 0.52, lid: 0 }],
+    eyeR: 0.044, eyes: [{ az: -0.52, lid: 0 }, { az: 0.52, lid: 0 }],
     hatH: 0.30, hatX: -0.05, hatTip: 0.262,
     shoulder: [0.152, 0.284], rest: [0.262, 0.165, 0.055], limp: [0.215, 0.060, 0.035],
     scratches: null,
@@ -617,7 +641,7 @@ export function buildKid(THREE, opts = {}) {
   const env = opts.env ?? makeCastEnv(THREE), M = makeMats(THREE, env), V = THREE.Vector3;
   const group = new THREE.Group(), root = new THREE.Group(); group.add(root);
   const P = plan(1, 1, 2), prof = [[0, 0], [0.055, 0.001], [0.104, 0.016], [0.137, 0.058], [0.149, 0.115], [0.141, 0.18], [0.122, 0.245], [0.094, 0.30], [0.056, 0.338], [0, 0.352]];
-  const egg = glassMaterial(THREE, env, { colour: '#5A4674', eyeColour: '#9FF0C8', core: '#D6FFEA', edgeColour: '#6FD3A8', perimeter: TAU * 0.14, square: 1, lift: 0.34, depth: 0.012, rim: 1 });
+  const egg = glassMaterial(THREE, env, { colour: '#4A3A5E', eyeColour: '#9FF0C8', core: '#D6FFEA', edgeColour: '#6FD3A8', perimeter: TAU * 0.14, square: 1, lift: 0.34, depth: 0.012, rim: 1 });
   egg.roughness = 0.75; egg.clearcoat = 0; egg.specularIntensity = 0.15; egg.envMapIntensity = 0.35;   // no glint on the belly: it read as a mouth
   const eg = ringSurface(THREE, P, prof, { steps: 90, seg: 140 });
   { const a = eg.attributes.aSurf; for (let i = 0; i < a.count; i++) a.setX(i, a.getX(i) * 0.14); }
@@ -635,7 +659,7 @@ export function buildKid(THREE, opts = {}) {
   const marks = { eyeL: new THREE.Object3D(), eyeR: new THREE.Object3D(), potTop: new THREE.Object3D() }; marks.potTop.position.y = 0.125; pan.add(marks.potTop); root.add(marks.eyeL, marks.eyeR);
   const set = (pose = {}) => {
     const sq = pose.squash ?? 1, w = 1 / Math.sqrt(sq);
-    root.rotation.set(pose.pitch ?? 0, pose.yaw ?? 0, -(pose.lean ?? 0), 'YXZ'); root.scale.set(w, sq, w);
+    root.rotation.set(pose.pitch ?? 0, pose.yaw ?? 0, -(pose.lean ?? 0), 'YXZ'); root.scale.set(0.9 * w, 0.9 * sq, 0.9 * w);   // 0.35 high in true scale
     pan.rotation.set(0.07, 0.12, -0.09 - (pose.pot?.tip ?? 0));
     // the child's eyes live on the egg, between the belly and the pan's rim
     const u = egg.userData.uni; u.uLo.value = 0.07; u.uHi.value = 0.228; u.uBright.value = 0.9;

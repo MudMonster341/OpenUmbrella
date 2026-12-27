@@ -10,15 +10,16 @@ const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return
 
 // eyes: az/el shift both, lid 1 = half closed (1.4 = 70 %), shutL is the eye at -X. world: 1 = hands stay put in stage
 // space while the body leans and turns (a reach to something), 0 = they belong to the body.
-const BASE = { az: 0, el: 0, lid: 1, scale: 1, shutL: 0, shutR: 0, tilt: 0, squash: 1, lean: 0, pitch: 0, yaw: 0, nod: 0, headTilt: 0, chest: 0,
+const BASE = { step: 0, az: 0, el: 0, lid: 1, scale: 1, shutL: 0, shutR: 0, tilt: 0, squash: 1, lean: 0, pitch: 0, yaw: 0, nod: 0, headTilt: 0, chest: 0,
   world: 0, h0: [-0.475, 0.285, 0.07], h1: [0.475, 0.285, 0.07] };
 const REST_MITT = ['rest', 'rest'];
 
 export const POSES = {
   neutral: {},
   notice: { az: 0.30, el: 0.15, lid: 0.55, nod: -0.05, headTilt: -0.07, yaw: 0.08, pitch: 0.04, squash: 1.025 },
+  antic: { az: 0.10, lid: 0.95, nod: 0.09, squash: 0.91, headTilt: -0.02, h0: [-0.40, 0.30, 0.10], h1: [0.40, 0.30, 0.10] },   // the dip before the start
   shock: { az: 0.14, lid: 0, scale: 1.16, squash: 1.10, nod: -0.10, headTilt: 0.03, yaw: 0.03, h0: [-0.70, 0.62, 0.22], h1: [0.70, 0.62, 0.22], mitt: ['open', 'open'] },
-  arm: { az: 0.32, el: -0.3, lid: 0.72, lean: 0.21, yaw: 0.04, headTilt: 0.07, squash: 0.97, nod: 0.05, world: 1, h0: [-0.60, 0.42, 0.05] },
+  arm: { step: 1, az: 0.32, el: -0.3, lid: 0.72, lean: 0.21, yaw: 0.04, headTilt: 0.07, squash: 0.97, nod: 0.05, world: 1, h0: [-0.60, 0.42, 0.05] },
   tender: { az: 0.26, el: -0.35, lid: 0.68, tilt: 0.17, nod: 0.12, headTilt: -0.06, yaw: 0.08, lean: 0.07, squash: 0.985, world: 1 },
   wink: { az: 0.18, el: -0.1, lid: 0.85, shutL: 1, headTilt: 0.17, nod: -0.02, yaw: 0.09, lean: 0.05, world: 1 },
   wait: { az: 0.24, el: -0.15, lid: 0.76, headTilt: 0.08, yaw: 0.08, lean: 0.06, nod: 0.02, world: 1 },
@@ -45,7 +46,7 @@ const GROUP = {
   arms: { delay: 0.17, period: 0.46, z: 0.55, ant: 0.12 },
 };
 const CH = { az: 'eyes', el: 'eyes', lid: 'lids', scale: 'lids', shutL: 'lids', shutR: 'lids', tilt: 'lids', nod: 'head', headTilt: 'head',
-  squash: 'body', lean: 'body', pitch: 'body', yaw: 'body', chest: 'body', world: 'body', h0: 'arms', h1: 'arms' };
+  step: 'body', squash: 'body', lean: 'body', pitch: 'body', yaw: 'body', chest: 'body', world: 'body', h0: 'arms', h1: 'arms' };
 
 const target = (b) => ({ ...BASE, ...POSES[b.pose ?? 'neutral'], ...b });
 
@@ -74,9 +75,11 @@ export function blinkAt(t, seed = 7) {
 
 // breathing: one breath every BREATH seconds, the puff leaves as the body starts to fall
 export const BREATH = 3.2;
-export function puffAges(t, offset = 0, life = 1.3) {
+export function puffAges(t, offset = 0) {
   const out = [];
-  for (let k = Math.floor((t - offset) / BREATH); k >= 0 && t - (k * BREATH + offset) < life; k--) { const age = t - (k * BREATH + offset); if (age >= 0) out.push({ age, id: k }); }
+  for (let k = Math.floor((t - offset) / BREATH) + 1; k >= 0 && t - (k * BREATH + offset) < 1.6; k--) {
+    const age = t - (k * BREATH + offset + 0.7 * (hash(k * 3 + 1) - 0.5)), life = 0.65 + 0.30 * hash(k * 5 + 2);   // every 2.5 to 3.9 s, never quite regular
+    if (age >= 0 && age < life) out.push({ age, id: k, life }); }
   return out;
 }
 
@@ -88,6 +91,8 @@ function toLocal(THREE, p, pose) {
 
 // The lead (or suit) at time t. opts: { seed, idle: 0..1, hat: {on, tip}, extra: {...passed through to set()} }
 export function act(THREE, t, beats, opts = {}) {
+  // a shock is always wound up first: 6 frames of dip, then the spring overshoots
+  beats = beats.flatMap((b) => (b.pose === 'shock' && !b.noAntic ? [{ t: b.t - 0.20, pose: 'antic' }, b] : [b]));
   const targets = beats.map(target), idle = opts.idle ?? 1, seed = opts.seed ?? 7;
   const at = (name, time = t) => channel(time, beats, targets, name);
   const s = {}; for (const k of Object.keys(CH)) s[k] = at(k);
@@ -100,8 +105,8 @@ export function act(THREE, t, beats, opts = {}) {
   const pose = { squash, lean, pitch: s.pitch, yaw: s.yaw + 0.012 * Math.sin(TAU * t / 8.1) * idle, chest: clamp(s.chest, 0, 1),
     nod: s.nod + 0.012 * Math.sin(TAU * ((t - 0.25) / BREATH) + 0.9) * idle, headTilt: s.headTilt - 0.010 * Math.sin(TAU * (t - 0.3) / 6.3) * idle };
   const blink = blinkAt(t, seed) * idle;
-  pose.eyes = [-1, 1].map((side, i) => ({ az: side * 0.36 + s.az, el: s.el, lid: clamp(s.lid, 0, 1.4), scale: s.scale,
-    shut: clamp(Math.max(i ? s.shutR : s.shutL, blink), 0, 1), tilt: -side * s.tilt }));
+  pose.eyes = [-1, 1].map((side, i) => ({ az: side * 0.36 + s.az, el: s.el, lid: clamp(s.lid, 0, 1.4) + (1.92 - clamp(s.lid, 0, 1.4)) * blink, scale: s.scale,   // a blink is the lid coming down, not the smiling arc of a wink
+    shut: clamp(i ? s.shutR : s.shutL, 0, 1), tilt: -side * s.tilt }));
   // arms: they lag the body a little, and hang on to their own speed
   const dx = -0.5 * (s.lean - at('lean', t - 0.10)), dy = -0.45 * (s.squash - at('squash', t - 0.09)) + 0.008 * breath * idle;
   pose.hands = ['h0', 'h1'].map((k) => {
@@ -109,6 +114,10 @@ export function act(THREE, t, beats, opts = {}) {
     return w > 0.001 ? own.lerp(toLocal(THREE, stage, pose), w) : own;
   });
   pose.mitt = now.mitt ?? REST_MITT;
+  if (beats.some((b) => target(b).step)) pose.step = s.step;
+  if (opts.speak) { const v = opts.speak.reduce((a, line) => { const q = speak(line, t); for (const k in q) a[k] = (a[k] ?? 0) + q[k]; return a; }, {});
+    pose.nod += v.nod; pose.headTilt += v.headTilt; pose.squash *= 1 + v.squash; const shut = clamp(v.blink, 0, 1);
+    pose.eyes.forEach((e) => (e.lid = e.lid + (1.92 - e.lid) * shut)); }
   if (now.via) pose.via = now.via.map((v) => v && toLocal(THREE, v, pose));
   if (now.avoid) pose.avoid = now.avoid.map((o) => { const v = toLocal(THREE, [o.x, o.y, o.z], pose); return { x: v.x, y: v.y, z: v.z, r: o.r }; });
   // the hat is loose: it trails what the head just did
@@ -127,25 +136,97 @@ export function armAcross(at) {
 // the same mitten lifting off and patting down, `lift` 0..1
 export function patAt(at, lift) { const a = armAcross(at); a.h1 = [a.h1[0] - 0.09, at[1] + 0.80 + 0.16 * lift, at[2] + 0.30]; a.via = [null, [at[0] - 0.28, at[1] + 0.82 + 0.1 * lift, at[2] + 0.34]]; return a; }
 
-// ---- the breath: soft white puffs from the spout
+// ---- speech without lips. Times are seconds in the film; [time, stress] per syllable (1 = stressed). Timings only, no words:
+// they are estimated inside each line's window in the voice score and must be replaced by the recorded take's onsets.
+export const LINES = {
+  11: { t0: 29.45, t1: 30.00, syl: [[29.47, 0], [29.74, 1]] },
+  12: { t0: 30.30, t1: 31.00, syl: [[30.32, 0], [30.50, 1], [30.86, 1]] },
+};
+// Head accents that start 0.10 s before the syllable and peak on it, a breath in before the line, a blink at the phrase end.
+export function speak(line, t) {
+  const L = typeof line === 'object' ? line : LINES[line], out = { nod: 0, headTilt: 0, squash: 0, blink: 0 };
+  if (!L) return out;
+  L.syl.forEach(([at, stress], i) => {
+    const k = t < at - 0.10 ? 0 : t < at ? smooth(at - 0.10, at, t) : Math.exp(-(t - at) / 0.13) * (1 + 0.2 * Math.sin((t - at) * 22));
+    out.nod += k * (stress ? 0.060 : 0.022); out.headTilt += k * (stress ? 0.020 : 0.006) * (i % 2 ? -1 : 1); out.squash -= k * (stress ? 0.012 : 0.004); });
+  out.squash += 0.022 * smooth(L.t0 - 0.45, L.t0 - 0.08, t) * (1 - smooth(L.t0, L.t1, t));   // the breath, let out over the line
+  out.blink = smooth(L.t1 + 0.04, L.t1 + 0.10, t) * (1 - smooth(L.t1 + 0.13, L.t1 + 0.26, t));
+  return out;
+}
+
+// ---- the breath: soft, lit, swirling vapour from the spout
+// kinds: 'breath' (idle), 'sigh' (long, slow, sinks then lifts), 'laugh' (three quick coughs), 'held' (one small shaky wisp)
+const KIND = {
+  breath: { n: 4, gap: 0.045, reach: 0.20, drag: 5.0, size: [0.022, 0.085], rise: 0.10, alpha: 0.62 },
+  sigh: { n: 8, gap: 0.070, reach: 0.30, drag: 2.6, size: [0.026, 0.085], rise: 0.06, alpha: 0.55 },
+  laugh: { n: 6, gap: 0.0, reach: 0.17, drag: 8.0, size: [0.022, 0.060], rise: 0.14, alpha: 0.66 },
+  held: { n: 2, gap: 0.12, reach: 0.07, drag: 3.0, size: [0.016, 0.040], rise: 0.04, alpha: 0.45 },
+};
 export function makePuffs(THREE, n = 4) {
-  const N = 64, d = new Uint8Array(N * N * 4);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x / (N - 1) * 2 - 1, v = y / (N - 1) * 2 - 1, a = 1 - smooth(0.45, 1.0, Math.hypot(u, v));
-    d.set([255, 255, 255, Math.round(255 * a)], (y * N + x) * 4); }
-  const tex = new THREE.DataTexture(d, N, N); tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
-  const group = new THREE.Group();
-  const puffs = Array.from({ length: n }, () => Array.from({ length: 5 }, () => {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: new THREE.Color(0.72, 0.74, 0.80), transparent: true, depthWrite: false, opacity: 0 })); s.visible = false; group.add(s); return s; }));
-  // tip, dir: where the spout ends and points, in the space of `group`; ages: from puffAges()
+  const group = new THREE.Group(), geo = new THREE.PlaneGeometry(2, 2);
+  const make = () => {
+    const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+      uniforms: { uSize: { value: 0.05 }, uSeed: { value: 0 }, uAge: { value: 0 }, uAlpha: { value: 0 }, uWarm: { value: new THREE.Vector2(0.9, -0.45) } },
+      vertexShader: 'uniform float uSize; varying vec2 p; void main(){ p = position.xy; vec4 mv = modelViewMatrix*vec4(0.0,0.0,0.0,1.0); mv.xy += position.xy*uSize; gl_Position = projectionMatrix*mv; }',
+      fragmentShader: `uniform float uSeed, uAge, uAlpha; uniform vec2 uWarm; varying vec2 p;
+        float h(vec2 q){ return fract(sin(dot(q, vec2(127.1,311.7)))*43758.5453); }
+        float nz(vec2 q){ vec2 i = floor(q), f = fract(q); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+        float fbm(vec2 q){ return 0.68*nz(q) + 0.32*nz(q*2.0+7.3); }
+        float dens(vec2 v){ float r = length(v), tw = uSeed + uAge*2.2 + 1.5*(1.0-r);       // it curls: the twist is stronger inside
+          vec2 q = mat2(cos(tw), sin(tw), -sin(tw), cos(tw))*v;
+          vec2 w = vec2(fbm(q*1.2 + uSeed), fbm(q*1.2 + uSeed + 19.0)) - 0.5;
+          float body = 1.0 - smoothstep(0.05, 1.0, length(v + w*0.65));
+          return body*(0.35 + 0.65*smoothstep(0.15, 0.85, fbm(q*1.9 + w*1.5 + uAge*0.8))); }
+        void main(){ float d = dens(p); if (d < 0.004) discard;
+          float warm = clamp((d - dens(p + uWarm*0.22))*2.2 + 0.25*dot(p, uWarm) + 0.15, 0.0, 1.0);
+          float top = clamp((d - dens(p + vec2(-0.1, 0.2)))*2.0 + 0.3, 0.0, 1.0);
+          vec3 c = vec3(0.24, 0.28, 0.44) + vec3(0.34, 0.38, 0.50)*top + vec3(0.55, 0.30, 0.15)*warm;
+          gl_FragColor = vec4(c, clamp(d*1.25, 0.0, 1.0)*uAlpha); }` }));
+    m.frustumCulled = false; m.visible = false; group.add(m); return m; };
+  const puffs = Array.from({ length: n }, () => Array.from({ length: 8 }, make));
+  // tip, dir: where the spout ends and points, in the space of `group`; ages: from puffAges(), each may carry `kind`
   const set = (tip, dir, ages, size = 1) => {
-    puffs.forEach((cluster, i) => cluster.forEach((s, j) => {
-      const a = ages[i]; s.visible = !!a; if (!a) return;
-      const u = a.age / 1.3, go = 1 - Math.exp(-a.age * 3.2), r = (k) => hash(a.id * 17 + j * 5 + k) - 0.5;
-      s.position.copy(tip).addScaledVector(dir, 0.17 * go * size);
-      s.position.x += (r(1) * 0.10 * go + 0.02 * a.age) * size; s.position.y += (r(2) * 0.08 * go + 0.11 * a.age) * size; s.position.z += r(3) * 0.08 * go * size;
-      s.scale.setScalar((0.045 + 0.085 * go + 0.03 * r(4)) * size);
-      s.material.opacity = 0.40 * smooth(0, 0.08, a.age) * (1 - smooth(0.35, 1.0, u));
+    const side = new THREE.Vector3(-dir.y, dir.x, 0).normalize();
+    puffs.forEach((cluster, i) => cluster.forEach((m, j) => {
+      const a = ages[i], K = KIND[a?.kind ?? 'breath'], laugh = a?.kind === 'laugh';
+      const id = a?.id ?? 0, r = (k) => hash(id * 17 + j * 5 + k) - 0.5, delay = !a ? 0 : laugh ? Math.floor(j / 2) * 0.13 : j * K.gap, age = a ? a.age - delay : -1;
+      const life = (a?.life ?? 0.8) * (a?.kind === 'sigh' ? 1.5 : laugh ? 0.55 : 1);
+      m.visible = !!a && j < K.n && age > 0 && age < life; if (!m.visible) return;
+      const u = age / life, go = 1 - Math.exp(-age * K.drag), curl = Math.sin(age * 6.0 + j * 1.7 + id) * 0.035 * go;
+      m.position.copy(tip).addScaledVector(dir, (0.012 + K.reach * go * (1 - 0.06 * j)) * size).addScaledVector(side, (curl + r(1) * 0.05 * go) * size);
+      m.position.y += (K.rise * age * age + r(2) * 0.05 * go - (a.kind === 'sigh' ? 0.05 * Math.sin(Math.PI * Math.min(u * 1.6, 1)) : 0) + (a.kind === 'held' ? 0.008 * Math.sin(age * 38) : 0)) * size;
+      m.position.z += r(3) * 0.07 * go * size;
+      const U = m.material.uniforms; U.uSize.value = (K.size[0] + (K.size[1] - K.size[0]) * go + 0.035 * age) * (1 + 0.3 * r(4)) * size;
+      U.uSeed.value = (id * 7 + j) % 31 * 0.83; U.uAge.value = age * (r(0) < 0 ? -1 : 1); U.uAlpha.value = K.alpha * smooth(0, 0.05, age) * Math.pow(1 - smooth(0.25, 1.0, u), 1.3);
     }));
   };
   return { group, set };
+}
+
+// ---- a careful touch: the hand comes off the other's chest, cups the hat from the near side, turns it upright, rests, then
+// slides down to the cheek and stays. me/you: stage positions; hat: the hat's base in stage space; T: key times in seconds.
+export const TOUCH = { off: 29.4, front: 29.75, rise: 30.0, cup: 30.25, turn: 30.38, turned: 30.82, leave: 31.0, down: 31.5 };
+const ease = (a, b, t) => { const x = clamp((t - a) / (b - a), 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
+function path(keys, t) {   // smooth through keyframes [time, [x,y,z]]
+  if (t <= keys[0][0]) return keys[0][1];
+  for (let i = 0; i < keys.length - 1; i++) { const [a, p] = keys[i], [b, q] = keys[i + 1];
+    if (t <= b) { const k = ease(a, b, t) * 0.65 + 0.35 * clamp((t - a) / (b - a), 0, 1); return p.map((v, j) => v + (q[j] - v) * k); } }
+  return keys[keys.length - 1][1];
+}
+export function hatTouch(THREE, t, pose, { me, you, hat, shoulder = [0.305, 0.569], T = TOUCH }) {
+  const at = (o, x, y, z) => [o[0] + x, o[1] + y, o[2] + z], across = at(you, 0.185, 0.21, 0.11);
+  const wrist = path([[T.off, across], [T.front, at(you, -0.47, 0.22, 0.40)], [T.rise, at(you, -0.52, 0.66, 0.22)], [T.cup, at(hat, -0.235, -0.050, 0.04)], [T.turn, at(hat, -0.235, -0.050, 0.04)],
+    [T.turned, at(hat, -0.210, -0.030, 0.06)], [T.leave, at(hat, -0.210, -0.030, 0.06)], [T.leave + 0.22, at(you, -0.50, 0.52, 0.22)], [T.down, at(you, -0.305, 0.235, 0.15)]], t);
+  const Y = path([[T.off, [0.9, 0.0, -0.45]], [T.front, [0.15, 0.98, -0.1]], [T.rise, [0.25, 0.96, -0.1]], [T.cup, [0.72, 0.69, -0.10]], [T.turn, [0.72, 0.69, -0.10]], [T.turned, [0.46, 0.89, -0.05]], [T.leave, [0.46, 0.89, -0.05]], [T.down, [0.50, 0.86, -0.05]]], t);
+  const Z = path([[T.off, [0, -1, 0]], [T.front, [0.5, -0.4, -0.7]], [T.rise, [0.9, -0.4, -0.2]], [T.cup, [0.85, -0.5, -0.15]], [T.turned, [0.95, -0.2, 0.25]], [T.leave, [0.95, -0.2, 0.25]], [T.down, [0.9, -0.3, -0.3]]], t);
+  // the hose: one soft downward curve from her shoulder to the wrist
+  const sh = new THREE.Vector3(shoulder[0], shoulder[1], 0).multiply(new THREE.Vector3(1 / Math.sqrt(pose.squash), pose.squash, 1 / Math.sqrt(pose.squash)))
+    .applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(pose.pitch, pose.yaw, -pose.lean, 'YXZ'))).add(new THREE.Vector3(...me));
+  const sag = [(sh.x + wrist[0]) / 2 - 0.05, Math.min(sh.y, wrist[1]) - 0.11, Math.max(sh.z, wrist[2]) + 0.17];
+  const k = ease(T.off, T.front + 0.15, t), via = [across[0] - 0.225, across[1] + 0.035, across[2] + 0.225].map((v, j) => v + (sag[j] - v) * k);
+  const local = (p) => toLocal(THREE, [p[0] - me[0], p[1] - me[1], p[2] - me[2]], pose);
+  pose.hands = [pose.hands[0], local(wrist)]; pose.via = [null, local(via)];
+  pose.mitt = ['rest', t < T.off + 0.15 ? 'flat' : t < T.rise ? 'rest' : 'cup']; pose.mittAim = [null, { y: Y, z: Z }];
+  pose.avoid = k < 0.6 ? [{ x: you[0] - me[0], y: you[1] + 0.18, z: you[2], r: 0.19 }, { x: you[0] - me[0], y: you[1] + 0.56, z: you[2], r: 0.265 }].map((o) => { const v = local([o.x + me[0], o.y + me[1], o.z + me[2]]); return { x: v.x, y: v.y, z: v.z, r: o.r }; }) : [];
+  return pose;
 }

@@ -11,7 +11,7 @@ const scale = +opt('--scale', 1), samples = +opt('--samples', 12), only = opt('-
 
 const J = (name, scene, pos, look, mm, w = 540, h = 960, x = {}) => ({ name, scene, pos, look, mm, w, h, ...x });
 const jobs = [
-  J('cab', 'cab', [0.08, 1.3, 3.8], [0.08, 1.18, 0], 35),
+  J('cab', 'cab', [0.05, 1.0, 4.9], [0.05, 1.0, 0], 35),
   J('cab_wide', 'cab', [1.6, 2.6, 6.2], [0, 0.6, 0], 40, 900, 900),
   J('tug_34', 'tug', [5.2, 2.2, 6.4], [0, 0.55, 0], 55, 900, 900),
   J('tug_side', 'tug', [-8.6, 0.6, 0.2], [0, 0.6, 0], 55, 900, 900),
@@ -20,9 +20,15 @@ const jobs = [
   J('beacon', 'tug', [2, 34, 22], [0, 0, 0], 30, 540, 960, { pose: { beacon: 1 }, town: 200 }),
   J('house', 'house', [0.9, 0.35, 6.4], [0, 0.42, 0], 62, 760, 960),
   J('house_front', 'house', [0, 0, 5.2], [0, 0.0, 0], 70, 760, 760),
-  J('town_down', 'town', [0, 16, 9], [0, -8, -12], 24, 540, 960, { town: 420 }),
-  J('town_up', 'town', [0, -20, 14], [-4, 8, -30], 24, 540, 960, { town: 420 }),
+  J('town_down', 'town', [0, 16, 9], [0, -8, -12], 24, 540, 960, { town: 420, focus: [0, 4, -2], townOpts: { heroes: 4 } }),
+  J('town_up', 'town', [0, -20, 14], [-4, 8, -30], 24, 540, 960, { town: 420, focus: [-1, -11, 0], townOpts: { heroes: 4 } }),
+  J('cab_open', 'cab', [0.6, 1.5, 3.9], [0.4, 0.6, 0], 45, 700, 700, { pose: { belt: 1, lever: 0.55 }, town: 60 }),
+  ...[1, 2, 3, 4, 5].map((v) => J('house_v' + v, 'house', [0.9, 0.35, 6.4], [0, 0.42, 0], 62, 380, 480, { variant: v })),
   J('props', 'props', [0.5, 1.7, 3.9], [0.05, 0.75, 0], 52, 960, 960),
+  J('cab_b', 'cab', [0.05, 2.6, 5.2], [0.05, 1.11, 0], 35, 540, 960, { town: 200 }),
+  J('suit_close', 'cab', [0.75, 1.35, 3.0], [0.91, 0.98, 0], 62, 640, 800, { town: 60 }),
+  J('banner_back', 'props', [-0.3, 1.6, -2.6], [0, 1.45, 0], 45, 760, 420),
+  J('house_v0', 'house', [0.9, 0.35, 6.4], [0, 0.42, 0], 62, 380, 480, { variant: 0 }),
 ].filter((j) => !only.length || only.includes(j.name));
 
 function findPuppeteer() { const npx = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local'), 'npm-cache/_npx');
@@ -55,7 +61,7 @@ try {
     const info = await page.evaluate((job) => window.__still(job), { ...j, samples, w: Math.round(j.w * scale), h: Math.round(j.h * scale) });
     if (failed) throw new Error(failed);
     fs.writeFileSync(path.join(OUT, j.name + '.png'), Buffer.from(await page.evaluate(() => window.__png()), 'base64'));
-    if (j.name === 'tug_34') fs.writeFileSync(path.join(OUT, 'tug_80px.png'), Buffer.from(await page.evaluate(() => window.__shrink(80, 80)), 'base64'));
+    if (j.name === 'tug_34') fs.writeFileSync(path.join(OUT, 'tug_100px.png'), Buffer.from(await page.evaluate(() => window.__shrink(100, 100)), 'base64'));
     console.log(j.name, JSON.stringify(info));
   }
 } finally { await browser?.close(); server.close(); fs.rmdirSync(LOCK); }

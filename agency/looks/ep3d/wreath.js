@@ -31,19 +31,28 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const ringNoise = (R, n) => { const k = Array.from({ length: n }, () => R()); return (th) => { const u = ((th / TAU) % 1 + 1) % 1 * n, i = Math.floor(u), f = u - i, s = f * f * (3 - 2 * f); return k[i % n] + (k[(i + 1) % n] - k[i % n]) * s; }; };
 
 const COMMON = `
-  vec3 fire(float h){ vec3 rose = vec3(1.0, 0.085, 0.19), deep = vec3(0.30, 0.012, 0.11), white = vec3(1.0, 0.80, 0.82);
+  uniform float coreOn, fade, dither;
+  void fadeOut(float a){ if (a < 0.999 && fract(sin(dot(gl_FragCoord.xy + dither*61.7, vec2(12.9898,78.233)))*43758.5453) > a) discard; }
+  vec3 fire(float h){ if (coreOn > 0.5) return h < 0.55 ? mix(vec3(0.20,0.022,0.006), vec3(1.0,0.34,0.035), h/0.55) : mix(vec3(1.0,0.34,0.035), vec3(1.0,0.86,0.60), clamp((h-0.55)/0.45, 0.0, 1.0));
+    vec3 rose = vec3(1.0, 0.085, 0.19), deep = vec3(0.30, 0.012, 0.11), white = vec3(1.0, 0.80, 0.82);
     return h < 0.55 ? mix(deep, rose, h/0.55) : mix(rose, white, pow(clamp((h-0.55)/0.45, 0.0, 1.0), 1.4)); }`;
 
 function materials(THREE, uni) {
   const body = new THREE.ShaderMaterial({
     uniforms: uni,
-    vertexShader: `attribute float lit; attribute vec2 heat; varying vec3 vN, vP; varying float vLit; varying vec2 vHeat;
+    vertexShader: `uniform vec3 coreDir; attribute float lit; attribute vec2 heat; varying vec3 vN, vP, vC; varying float vLit; varying vec2 vHeat;
       void main(){ vec4 mv = modelViewMatrix * instanceMatrix * vec4(position,1.0); vP = mv.xyz;
-        vN = normalize(normalMatrix * mat3(instanceMatrix) * normal); vLit = lit; vHeat = heat; gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform float glow; varying vec3 vN, vP; varying float vLit; varying vec2 vHeat; ${COMMON}
+        vN = normalize(normalMatrix * mat3(instanceMatrix) * normal); vC = normalize(mat3(modelViewMatrix) * coreDir); vLit = lit; vHeat = heat; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float glow; varying vec3 vN, vP, vC; varying float vLit; varying vec2 vHeat; ${COMMON}
       void main(){ vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n; vec3 v = normalize(-vP);
         float h = vHeat.x, top = vHeat.y;                       // top: 0 buried .. 1 front layer
         float rim = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 2.2);
+        fadeOut(coreOn > 0.5 ? fade * (1.0 - smoothstep(0.75, 0.75 + 2.6*fade, -vP.z)) : fade);
+        if (coreOn > 0.5) {                                        // the core is the lamp: white-hot edges towards it, near-black away
+          float face = max(dot(n, vC), 0.0), deep = 0.25 + 0.75*top;
+          vec3 k = vec3(0.006,0.0018,0.0012)*(0.5+top) + fire(min(1.0, 0.35 + 0.65*face)) * (face*face*face*1.1 + rim*face*7.0 + rim*0.10 + face*0.05) * deep * (0.55 + 1.1*h) * glow;
+          k += fire(0.45) * vLit * 0.09 * deep;
+          gl_FragColor = vec4(mix(k*1.7, fire(0.4)*0.16, smoothstep(0.7, 2.6, -vP.z)), 1.0); return; }
         vec3 c = mix(vec3(0.007,0.0015,0.014), vec3(0.036,0.0075,0.058), top);
         c *= (0.25 + 0.2*step(0.2, top) + 0.75*top*0.0) + 0.75*max(dot(n, normalize(vec3(-0.35,0.6,0.7))), 0.0);
         c += (fire(h) * rim * (0.07 + 1.15*h*h) + vec3(0.30, 0.012, 0.09) * h*h*h * 0.55) * glow;
@@ -59,7 +68,7 @@ function materials(THREE, uni) {
         float w = clamp(width * s, 0.55 * pxAng * -mv.z, 3.2 * pxAng * -mv.z);
         mv.xyz += vec3(n.xy, n.z*0.3) * w; vHeat = heat; gl_Position = projectionMatrix * mv; }`,
     fragmentShader: `uniform float glow; varying vec2 vHeat; ${COMMON}
-      void main(){ float h = vHeat.x, top = vHeat.y;
+      void main(){ if (coreOn > 0.5) discard; float h = vHeat.x, top = vHeat.y;
         gl_FragColor = vec4(fire(h) * (0.03 + 1.75*h*h*h) * (0.45 + 0.55*top) * glow, 1.0); }`,
     side: THREE.BackSide,
   });
@@ -157,7 +166,7 @@ function ringMaterials(THREE, uni) {
   return { body, rim, throat, spark, haze: base.haze, ember: base.ember };
 }
 
-function makeUniforms(THREE) { return { fogD: { value: 1e6 }, fogR: { value: 1 }, time: { value: 0 }, glow: { value: 1 }, pxAng: { value: 0.001 }, width: { value: 0.035 } }; }
+function makeUniforms(THREE) { return { coreOn: { value: 0 }, coreDir: { value: new THREE.Vector3(0, 0, -1) }, fade: { value: 1 }, dither: { value: 0 }, fogD: { value: 1e6 }, fogR: { value: 1 }, time: { value: 0 }, glow: { value: 1 }, pxAng: { value: 0.001 }, width: { value: 0.035 } }; }
 function watchCamera(THREE, mesh, uni) {
   const size = new THREE.Vector2(), c = new THREE.Vector3();
   mesh.onBeforeRender = (renderer, scene, camera) => {
@@ -485,6 +494,9 @@ export function buildBed(THREE, opts = {}) {
     const t = frozen ? (pose.t ?? 0) + (pose.stillAt - (pose.t ?? 0)) * still : (pose.t ?? 0), live = frozen ? 1 : 1 - still;
     const part = smooth(0, 1, pose.part ?? 0), hop = pose.hop ?? 0, lean = pose.lean ?? 0;
     uni.glow.value = pose.glow ?? 1;
+    uni.coreOn.value = pose.core ? 1 : 0; if (pose.core) uni.coreDir.value.copy(pose.core);
+    uni.fade.value = pose.fade ?? 1; uni.dither.value = pose.seed ?? 0;
+    hz.visible = !pose.core; embers.visible = !pose.core || (pose.fade ?? 1) > 0.95;
     for (const s of sets) {
       const h = s.heat.array;
       s.list.forEach((it, i) => {

@@ -1,14 +1,23 @@
-/* The hole of episode 1: a light-bending (Schwarzschild, rs = 1) black hole with a thin accretion disk in y = 0 and a bent sky.
-   Built on ../space3d/blackhole.js (copied, the original is untouched); no jet. Added: a second palette, toys carried in the
-   disk, and a starless patch of sky.
-     makeHole(THREE, noiseTex, toyAtlas) -> { u, draw(renderer, target) }
-       u.uPal      0 = white, pale gold, ember red (default)   1 = white, rose, deep plum
-       u.uToys     0..1, how strongly things show in the filaments
-       u.voidDir   direction (from the camera's side, world space) of the starless patch; u.voidAng its half angle, radians (0 = none)
-     noiseVolume(THREE) -> { tex }     toyAtlas(THREE, renderer) -> texture, 4 x 3 silhouettes made from props.js */
+/* The hole of episode 1: a light-bending (Schwarzschild, rs = 1) black hole with a thin disk in y = 0, built on ../space3d/blackhole.js
+   (copied, the original untouched; no jet). Up close the disk is lost, loved things. Output is linear HDR, for the post in hole_test.html.
+
+   noiseVolume(THREE) -> { tex }
+   buildRayHole(THREE, renderer, { noise, count = 2600, dive = true }) -> { set(pose), render(target, cam, sample), heightAt, u }
+     cam    { pos:[x,y,z], target:[x,y,z], roll, vfov, centre:[ndcx,ndcy] }     units rs, angles radians
+     sample { jitter:[px,px], seed, fullW, fullH, crop:[x, yFromBottom] }
+     render() writes the ray-traced picture into `target` (which needs a depth buffer) and then the instanced things over it,
+     hidden where the disk is in front of them.
+   set(pose), all optional, pure:
+     t, spin, tilt, cock {dir, amount}, dip, dipDir (azimuth from +Z), droop, lift, crown 0..1, hop 0..1, glow (1),
+     gap {open 0..1, centre:[screen ndcx,ndcy], size}   the suit-shaped hole in the near sheet; 0.60 x size of the frame wide, 0.51 x size of it high (suit as cast.js builds it)
+     whip 0..1  the flick: a sharp bright wave running once round; joy 0..1  delight: a warm swell of light from inside
+     crown 0..1  eight streams of light and things drawn up off the near sheet (the disk is not folded)
+     exact 1 -> small steps near the sheet, as a reference for the cheaper march
+     still 0..1 with stillAt (clock of the freeze), toys (1), pal (0 gold, 1 rose mood), void {dir (world), ang radians}
+     fast true -> the rough-film mode: a third of the steps, longer steps, no near-field things (use one sample)
+   The starless patch has no stars and nothing else changed. */
 import { buildProps } from './props.js';
 let THREE;
-
 const VS = `void main(){ gl_Position = vec4(position.xy,0.0,1.0); }`;
 const FS = `
 precision highp float; precision highp sampler3D;
@@ -18,7 +27,7 @@ uniform vec3 camPos, camR, camU, camF;
 uniform float tau, pixAng, seed;
 uniform float uDisk, uSky, uStars, uNebula, uDoppler, uProbe, uPal, uToys, voidAng, lodBase;
 uniform vec3 voidDir;
-uniform float uBeam, uFall, uGain, uGlow, uSpin, uDip, uDipPhi, uDroop, uLift, uCrown, uHop, uFast, gapOpen, gapSize, camDist;
+uniform float uWhip, uJoy, uClose, uExact, uBeam, uFall, uGain, uGlow, uSpin, uDip, uDipPhi, uDroop, uLift,  uHop, uFast, gapOpen, gapSize, camDist;
 uniform vec2 gapC; uniform mat3 skyM; uniform vec3 nearDir;
 out vec4 outColor;
 
@@ -74,8 +83,8 @@ float wrapA(float a){ return atan(sin(a), cos(a)); }
 float hgt(float r, float phi){
   float d = max(r - 3.2, 0.0), e = max(r - 4.0, 0.0);
   float h = -tan(uDip)*d*smoothstep(0.1, 1.0, cos(phi - uDipPhi)) + (tan(uLift)*0.6 - tan(uDroop))*e;
-  if (uCrown > 0.001) { float pk = pow(0.5 + 0.5*cos(13.0*(phi - uSpin)), 7.0); h += uCrown*min(d, 5.0)*(0.20 + 1.05*pk)*(1.0 - smoothstep(9.0, 13.0, r)); }
   if (uHop > 0.0 && uHop < 1.0) { float a = wrapA(phi - 6.2831853*uHop - uDipPhi); h += 0.5*exp(-a*a*7.0)*sin(3.14159*uHop)*smoothstep(3.5, 6.0, r); }
+  if (uWhip > 0.0 && uWhip < 1.0) { float a = wrapA(phi - uDipPhi - 6.2831853*uWhip - 0.22*(r - 6.0)); h += 1.5*exp(-a*a*(a > 0.0 ? 60.0 : 7.0))*sin(a*7.0 + 1.3)*sin(3.14159*uWhip)*smoothstep(3.2, 6.0, r); }
   return h;
 }
 
@@ -92,20 +101,27 @@ float glints(float r, float phi, float fp){
     float u = fract(a) - 0.5, v = r/DR - band - 0.5 - (h.y - 0.5)*0.4;
     float soft = clamp(fp/DR, 0.06, 1.4);
     float m = (1.0 - smoothstep(0.22 - soft*0.5, 0.22 + soft*0.5, abs(v))) * (1.0 - smoothstep(0.20, 0.34, abs(u)*(0.7 + 0.8*h.z)));
-    acc += m*min(1.0, 0.45/soft) * (0.12 + pow(hash13(id + 29.0), 5.0)*2.6) * (L == 0 ? 1.0 : 1.5);
+    acc += m*min(1.0, 0.45/soft)*smoothstep(0.004, 0.035, fp) * (0.12 + pow(hash13(id + 29.0), 5.0)*2.6) * (L == 0 ? 1.0 : 1.5);
   }
   return acc;
 }
+
+float gapD = 9.0, gapSide = 1.0;
+float suit(vec2 p);
 
 // the sheet, shaded where a ray crosses it
 void disk(vec3 p, vec3 dir, float travel, inout vec3 col, inout float trans, inout float depth, float fdot){
   float r = length(p.xz);
   if (r < R_IN-0.3 || r > R_OUT) return;
-  float edge = smoothstep(R_IN-0.15, R_IN+0.55, r) * (1.0 - smoothstep(7.8, 14.6, r));
+  float swell = gapOpen*smoothstep(-0.2, 0.7, dot(normalize(p.xz), nearDir.xz));
+  float re = r - swell*max(r - 3.6, 0.0)*0.55;             // radius as the gas feels it
+  float edge = smoothstep(R_IN-0.15, R_IN+0.55, r) * (1.0 - smoothstep(7.8, 14.6, re));
   if (edge <= 0.0) return;
   float H = 0.016 + 0.008*r, mu = max(abs(dir.y), 0.07);
   float fp = pixAng*travel/max(mu, 0.16);                    // how much of the radius one pixel covers
   float phi = atan(p.z, p.x), ph = phi - uSpin;
+  float rim = 0.0;
+  if (gapOpen > 0.001 && swell > 0.01) { rim = exp(-max(gapD, 0.0)/0.05)*gapOpen; r += gapOpen*gapSide*1.3*exp(-max(gapD, 0.0)/0.16); re = r - swell*max(r - 3.6, 0.0)*0.55; }
   const float T = 34.0;
   float a1 = mod(tau, T), a2 = mod(tau + 0.5*T, T);
   float w1 = 1.0 - abs(2.0*a1/T - 1.0), w2 = 1.0 - w1;
@@ -123,9 +139,9 @@ void disk(vec3 p, vec3 dir, float travel, inout vec3 col, inout float trans, ino
   float arm = smoothstep(0.30, 0.72, nz(vec3(rot*0.19, r*0.045) + 0.4).g);
   lane *= 0.25 + 0.75*arm;
   float knot = smoothstep(0.66, 0.80, nz(vec3(rot*0.9, r*0.33) + 0.17).r) * fil;
-  float cut = (0.25 + 1.5*thread*thread) * (0.22 + 0.78*thinGap);
-  float dens = edge * (0.02 + 2.0*fil*fil + 0.12*fil + 0.8*knot) * (0.16 + 0.84*lane) * (0.35 + 0.65*cut);
-  float x = R_IN/r;
+  float cut = (0.55 + 1.0*thread*thread) * (0.42 + 0.58*thinGap);
+  float dens = edge * (0.02 + 2.0*fil*fil + 0.12*fil + 0.8*knot) * (0.16 + 0.84*lane) * (0.45 + 0.55*cut);
+  float x = R_IN/re;
   float temp = pow(x, 0.74);
   float bright = uGain*pow(x, uFall);
   float beta = sqrt(0.5/max(r-1.0, 0.6));
@@ -133,17 +149,28 @@ void disk(vec3 p, vec3 dir, float travel, inout vec3 col, inout float trans, ino
   float cth = dot(vel, -dir);
   float g = sqrt(1.0 - 1.0/max(r,1.2)) * sqrt(1.0-beta*beta) / (1.0 - cth*uDoppler);
   float boost = pow(g, uBeam);
-  float near = 0.30 + 0.70*smoothstep(0.42, 0.80, travel/camDist);    // the edge nearest us is in its own shade
-  near = mix(near, 1.0, smoothstep(9.0, 4.0, r));
+  float near = 0.45 + 0.55*smoothstep(0.42, 0.80, travel/camDist);    // the edge nearest us is in its own shade
+  near = mix(near, 1.0, max(smoothstep(9.0, 4.0, r), swell));
   float wave = 0.0;
   if (uHop > 0.0 && uHop < 1.0) { float a = wrapA(phi - 6.2831853*uHop - uDipPhi); wave = exp(-a*a*7.0)*sin(3.14159*uHop); }
   vec3 S = gas(temp*mix(1.0, g, 0.85)*(0.86 + 0.30*fil)) * bright * boost * near * (0.04 + 2.3*fil*fil*fil + 0.20*fil + 2.2*knot) * (0.30 + 0.70*lane) * (0.65 + 0.7*arm) * cut;
   S *= (1.0 + 1.6*wave);
+  if (uWhip > 0.0 && uWhip < 1.0) { float a = wrapA(phi - uDipPhi - 6.2831853*uWhip - 0.22*(r - 6.0)); float hd = exp(-a*a*(a > 0.0 ? 90.0 : 3.0))*sin(3.14159*uWhip); S *= 1.0 + 4.0*hd; S += hd*gas(0.80)*(0.25 + 2.2*thread*thread)*smoothstep(3.0, 4.5, r)*1.4; }
+  if (uJoy > 0.0) { float in_ = exp(-max(r - 3.0, 0.0)/2.6); S = S*(1.0 + uJoy*1.6*in_) + uJoy*gas(0.62 + 0.3*in_)*(0.10 + 0.55*in_)*(0.35 + fil); }
+  float nearK = uClose*smoothstep(6.0, 7.2, r)*(1.0 - smoothstep(10.2, 11.8, r));
+  if (nearK > 0.001) {                                     // near to: fine burning rows along the orbit, and embers in the dark between
+    float c_ = cos(ph), s_ = sin(ph);
+    float rowA = nz(vec3(c_*1.3, s_*1.3, r*0.93)).r, rowB = nz(vec3(c_*3.1, s_*3.1, r*2.9) + 0.37).g;
+    float hot_ = smoothstep(0.50, 0.72, rowB)*(0.25 + 1.5*smoothstep(0.40, 0.70, rowA));
+    vec3 fire_ = gas(0.30 + 0.34*hot_*0.7)*(0.012 + 0.55*hot_*hot_);
+    S = mix(S, fire_, nearK*0.92);
+  }
+  S += rim*gas(min(temp + 0.25, 0.86))*(0.06 + 2.2*thread*thread*fil)*1.1;     // lit from behind, along its own threads
   if (uToys > 0.001) S += uToys * glints(r, phi, fp) * gas(min(temp + 0.16, 0.80 + 0.22*smoothstep(4.5, 3.2, r))) * bright*boost*near * 2.6 * (1.0 - smoothstep(9.0, 13.0, r));
   float peak = max(S.r, max(S.g, S.b));
   S *= uGlow / (1.0 + 0.22*max(peak - 1.6, 0.0));           // the hottest gas keeps its threads
-  float k = dens*3.6/(0.55 + 0.05*r) * (0.9 + 0.1*x) * (1.0 - 0.88*smoothstep(7.0, 12.0, r));
-  float al = 1.0 - exp(-k*(1.77*H/mu)*2.2);
+  float k = (dens + rim*0.25)*8.5/(0.55 + 0.05*r) * (0.9 + 0.1*x) * (1.0 - 0.65*smoothstep(8.0, 13.0, re));
+  float al = max(1.0 - exp(-k*(1.77*H/mu)*2.2), 0.93*nearK);
   col += trans * al * S;
   trans *= 1.0 - al;
   if (trans < 0.5 && depth > 9000.0) depth = travel*fdot;
@@ -160,12 +187,13 @@ float tri(vec2 p, vec2 a, vec2 b, vec2 c){
   return -sqrt(d.x)*sign(d.y);
 }
 float suit(vec2 p){
-  float d = ell(p, vec2(0.0,0.06), vec2(0.29,0.185));
-  d = min(d, tri(p, vec2(-0.11,0.21), vec2(0.14,0.19), vec2(0.085,0.58)) - 0.004);
-  d = min(d, length(p - vec2(0.085,0.578)) - 0.042);
-  d = min(d, min(tri(p, vec2(-0.075,-0.09), vec2(0.075,-0.09), vec2(0.135,-0.34)), tri(p, vec2(-0.075,-0.09), vec2(0.135,-0.34), vec2(-0.135,-0.34))) - 0.015);
-  d = min(d, min(cap(p, vec2(-0.10,-0.17), vec2(-0.345,-0.235), 0.048), cap(p, vec2(0.10,-0.17), vec2(0.345,-0.235), 0.048)));
-  return min(d, min(cap(p, vec2(-0.085,-0.36), vec2(-0.13,-0.49), 0.055), cap(p, vec2(0.085,-0.36), vec2(0.13,-0.49), 0.055)));
+  float d = ell(p, vec2(0.0,0.07), vec2(0.265,0.205));
+  d = min(d, tri(p, vec2(-0.135,0.235), vec2(0.105,0.25), vec2(0.052,0.485)) - 0.008);
+  d = min(d, length(p - vec2(0.054,0.492)) - 0.038);
+  d = min(d, min(tri(p, vec2(-0.115,-0.10), vec2(0.115,-0.10), vec2(0.185,-0.39)), tri(p, vec2(-0.115,-0.10), vec2(0.185,-0.39), vec2(-0.185,-0.39))) - 0.022);
+  d = min(d, min(cap(p, vec2(-0.14,-0.17), vec2(-0.27,-0.27), 0.040), cap(p, vec2(0.14,-0.17), vec2(0.27,-0.27), 0.040)));
+  d = min(d, min(length(p - vec2(-0.297,-0.297)) - 0.070, length(p - vec2(0.297,-0.297)) - 0.070));
+  return min(d, min(cap(p, vec2(-0.095,-0.41), vec2(-0.105,-0.445), 0.062), cap(p, vec2(0.095,-0.41), vec2(0.105,-0.445), 0.062)));
 }
 
 vec3 starTint(float h){
@@ -221,7 +249,7 @@ vec3 sky(vec3 d, vec3 dn){
   if (uStars > 0.5 && hole_ > 0.5) {
     float dim = 1.0 - 0.75*lanes*band*step(0.5,uNebula);
     c += starLayer(d, 24.0, 0.05 + 0.22*cl, 4.2, 9.0, 1.1, 0.05);
-    c += starLayer(d, 70.0, 0.02 + 0.30*cl, 1.3, 7.0, 0.75, 0.0) * dim;
+    c += starLayer(d, 70.0, 0.04 + 0.34*cl, 1.5, 6.0, 0.75, 0.0) * dim;
     c += starLayer(d, 190.0, 0.01 + 0.30*cl*(0.4 + band), 0.34, 5.0, 0.6, 0.0) * dim;
     c += starLayer(d, 420.0, 0.30*cl*band*cloud, 0.10, 3.0, 0.55, 0.0) * dim;
   }
@@ -237,6 +265,8 @@ void main(){
   float s = dot(p, v), r = length(p);
   vec3 perp = p - v*s; float b = length(perp);
   bool captured = false, escaped = false, nearHit = false;
+  vec2 gq = vec2((ndc.x + centre.x - gapC.x)*0.5625, ndc.y + centre.y - gapC.y)/(gapSize*(0.3 + 0.7*max(gapOpen, 0.001)));
+  if (gapOpen > 0.001) { gapD = suit(gq); gapSide = clamp(gq.y*4.0, -1.0, 1.0); }
   float depth = 1e4, fdot = dot(v, camF), b0 = b;
   if (b >= RB) {                                  // never comes close: weak-field bending only
     v = normalize(v - perp/b * (1.0/b)*(1.0 - s/r));
@@ -256,11 +286,15 @@ void main(){
     float travel = max(dot(p - camPos, camF), 0.0);
     float f0 = p.y - hgt(length(p.xz), atan(p.z, p.x));
     int steps = uFast > 0.5 ? 180 : 640;
+    bool bent = abs(uDip) + abs(uDroop) + abs(uLift) > 0.001 || (uHop > 0.0 && uHop < 1.0) || (uWhip > 0.0 && uWhip < 1.0);
     for (int i = 0; i < 640; i++) {
       if (i >= steps) break;
       float dt = clamp(0.085*(r - 0.75), 0.035, 1.6)*big;
       float rc = length(p.xz);
-      if (rc < R_OUT + 1.0) dt = min(dt, max((0.05 + 0.02*rc)*big, abs(f0)*0.55));
+      if (rc < R_OUT + 1.0) {
+        if (bent) dt = min(dt, max((0.06 + 0.025*rc)*big, abs(f0)*0.55));
+        else if (uExact > 0.5) dt = min(dt, max(0.05 + 0.02*rc, abs(f0)*0.55));
+      }
       if (i == 0) dt *= 0.3 + 0.7*jit;
       v += acc*dt*0.5;
       vec3 pn = p + v*dt;
@@ -298,54 +332,384 @@ void main(){
   gNebK = 0.30 + 0.70*smoothstep(3.5, 12.0, b);
   gJx = dFdx(vs); gJy = dFdy(vs); gArc = 1.0 - smoothstep(3.0, 7.5, b);
   if (escaped && !captured) col += trans * (uProbe > 0.5 ? vec3(1.0) : uSky > 0.5 ? sky(vs, vn) : vec3(0.0));
-  float wd = camDist*pixAng*0.8;
-  float ring = exp(-pow((b0 - 2.62)/wd, 2.0));
-  if (ring > 0.001 && uDisk > 0.5) { float side = 0.5 - 0.5*clamp(dot(normalize(camPos + v0*camDist), camR)*1.2, -1.0, 1.0); col += trans*ring*gas(0.82)*(0.25 + 0.9*(1.0 - side))*uGlow*0.9; }
-  if (gapOpen > 0.001 && nearHit) {
-    vec2 q = vec2((ndc.x - gapC.x)*0.5625, ndc.y - gapC.y)/(gapSize*(0.3 + 0.7*gapOpen));
-    float d = suit(q), px = 2.0/(fullRes.y*gapSize);
-    float inside = 1.0 - smoothstep(-px, px, d);
-    col *= 1.0 - inside*gapOpen;
-    if (d > -px) col += gas(0.86) * (exp(-max(d, 0.0)/0.011)*2.6 + exp(-max(d, 0.0)/0.07)*0.55) * gapOpen*uGlow * (1.0 - inside);
+  float wd = camDist*pixAng*0.55;
+  float ring = exp(-pow((b0 - 2.615)/wd, 2.0));
+  if (ring > 0.001 && uDisk > 0.5) {
+    vec3 toHole = normalize(-camPos), off = v0 - toHole*dot(v0, toHole);
+    vec2 dir2 = normalize(vec2(dot(off, camR), dot(off, camU)) + 1e-6);
+    float side = smoothstep(-1.0, 1.0, dir2.x);
+    float vary = nz(vec3(dir2*0.42, tau*0.006) + 0.27).r;
+    col += trans*ring*gas(0.74 + 0.2*side)*uGlow*(0.06 + 1.0*side*side + 0.9*smoothstep(0.45, 0.75, vary));
+  }
+  if (gapOpen > 0.001 && nearHit) {                         // the opening itself: dark, a few faint stars, no drawn line
+    float px = 2.0/(fullRes.y*gapSize), inside = (1.0 - smoothstep(-px, px, gapD)) * min(1.0, gapOpen*1.5);
+    vec3 dark = vec3(0.0009, 0.0006, 0.0008) + vec3(0.10, 0.12, 0.18)*step(0.9965, hash13(vec3(floor(frag/fullRes.y*240.0), 3.0)))*smoothstep(0.5, 0.0, length(fract(frag/fullRes.y*240.0) - 0.5));
+    col = mix(col, dark, inside);
+    col += gas(0.70)*exp(-max(gapD, 0.0)/0.02)*(1.0 - inside)*gapOpen*uGlow*0.16*(0.4 + 1.2*nz(vec3(gq.x*0.7, gq.y*9.0, tau*0.02)).r);
     if (inside > 0.5) depth = 1e4;
   }
   outColor = vec4(col, depth);
 }`;
 
-export function makeHole(T, noiseTex, atlasTex) {
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => { const u = clamp((x - a) / (b - a)); return u * u * (3 - 2 * u); };
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+export const BED_AT = [0, 0, 8.6];                      // where, on the near sheet, the close bed of things lies
+
+const TOY_VS = `attribute float lit, mat, ao, thread; attribute vec3 tint, hull; varying vec3 vN, vH, vP, vCore, vTint, vUp, vO; varying float vR, vLit, vThread, vMat, vAo;
+  void main(){ vec4 mv = modelViewMatrix * instanceMatrix * vec4(position,1.0); vP = mv.xyz; vO = position; vLit = lit; vTint = tint; vThread = thread; vMat = mat; vAo = ao;
+    mat3 nm = normalMatrix * mat3(instanceMatrix); vN = normalize(nm * normal); vH = normalize(nm * hull); vUp = normalize(mat3(viewMatrix) * vec3(0.0,1.0,0.0));
+    vCore = (viewMatrix * vec4(0.0,0.0,0.0,1.0)).xyz; vR = length(instanceMatrix[3].xz);
+    gl_Position = projectionMatrix * mv; }`;
+const TOY_FS = `uniform float glow, pal; varying vec3 vN, vH, vP, vCore, vTint, vUp, vO; varying float vR, vLit, vThread, vMat, vAo;
+  float h3(vec3 p){ p = fract(p*0.3183099 + 0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+  float vn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.0-2.0*f);
+    return mix(mix(mix(h3(i), h3(i+vec3(1,0,0)), f.x), mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
+               mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x), mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y), f.z); }
+  /* what a thing near the lens is made of: warm light from the fire below, a thin cool rim from above */
+  vec3 stuff(vec3 n, vec3 v, vec3 hot){
+    int m = int(vMat + 0.5); vec3 p = vO, up = vUp;
+    float edge = smoothstep(0.03, 0.22, 1.0 - abs(dot(normalize(vH), n)));            // hard corners and rims
+    float big = vn(p*7.0), fine = vn(p*23.0), grit = vn(p*61.0);
+    vec3 base = vTint, cream = vec3(0.72,0.58,0.36); float gloss = 0.3, metal = 0.0, fuzz = 0.0;
+    if (m == 1) {                                  // stitched cloth
+      base = mix(vTint, cream, step(0.3, vLit)*0.85);
+      base *= 0.72 + 0.34*vn(p*95.0) + 0.22*fine;
+      float seam = (1.0 - smoothstep(0.006, 0.010, abs(p.x))) * step(fract(p.y*34.0), 0.6);
+      vec2 b_ = (p.xy - vec2(0.0,-0.17))/vec2(0.135,0.16); float ring = (1.0 - smoothstep(0.05, 0.09, abs(length(b_) - 1.0))) * step(fract(atan(b_.y,b_.x)*4.2), 0.55) * step(0.0, p.z);
+      float patch_ = (1.0 - step(1.0, length(b_))) * step(0.0, p.z);
+      base = mix(base, base*1.35 + 0.02, patch_*0.6);
+      base = mix(base, vec3(0.9,0.78,0.55)*(1.0 - 0.6*step(0.5, vTint.r + vTint.g*0.0 + 0.0)), max(seam, ring));
+      gloss = 0.02; fuzz = 1.0;
+    } else if (m == 2) {                           // chrome, or brass
+      base = vTint.r > 0.6 ? vec3(0.92,0.62,0.22) : vec3(0.78,0.80,0.84); metal = 1.0; gloss = 0.75 + 0.2*big - 0.25*step(0.72, fine);
+    } else if (m == 3) {                           // printed paper
+      vec2 q = vec2(p.x + p.y, p.x - p.y)*9.0;
+      float chk = step(0.5, fract(q.x*0.5)) , dots = 1.0 - smoothstep(0.16, 0.22, length(fract(q) - 0.5));
+      base = mix(cream*1.05, vTint, max(chk*0.9, dots));
+      base = mix(base, vTint*0.6, step(0.3, vLit)*0.8);
+      base *= 0.86 + 0.2*grit + 0.1*big; gloss = 0.05;
+    } else if (m == 4) { base = vec3(0.012,0.009,0.008); gloss = 0.95; }
+    else if (m == 5) { base = vec3(0.82,0.74,0.55)*(0.9 + 0.12*fine) * (1.0 - 0.18*step(0.7, big)*step(0.55, grit)); gloss = 0.6; }
+    else {                                         // painted wood or tin, and glazed china
+      base = mix(vTint, cream, step(0.3, vLit));
+      if (m == 8) base = mix(vec3(0.23,0.078,0.022) + vTint*0.10, cream*0.75, step(0.6, vLit));   // worn leather, pale laces
+      float grain = m == 6 ? 0.5 + 0.5*sin(p.x*70.0 + p.z*40.0 + vn(p*vec3(5.0,2.0,5.0))*9.0) : 0.5;
+      base *= (m == 6 ? 0.82 + 0.3*grain : 0.9 + 0.18*big);
+      float chip = smoothstep(0.73, 0.76, big*0.16 + fine*0.48 + grit*0.28 + edge*0.13);
+      if (m == 7) { base = mix(base, cream*1.1, (1.0 - step(0.035, abs(p.y - 0.04)))*0.9); chip = smoothstep(0.72, 0.76, fine*0.6 + grit*0.4 + edge*0.25); }
+      vec3 under = (m == 7 ? vec3(0.62,0.50,0.34) : vec3(0.30,0.17,0.075)) * (0.65 + 0.7*grain*grit);
+      base = mix(base, under, chip);
+      gloss = (m == 7 ? 0.88 : 0.45) * (1.0 - 0.8*chip) * (0.6 + 0.7*vn(p*11.0 + 3.0));
+    }
+    vec3 L = normalize(-up + vec3(-0.35, 0.0, 0.85));                                  // the fire, under and a little towards us
+    float nl = dot(n, L), dif = max((nl + 0.25)/1.25, 0.0), ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
+    float fill = max(dot(n, normalize(vec3(0.5, 0.35, 0.8))), 0.0);
+    float spec = pow(max(dot(n, normalize(L + v)), 0.0), mix(6.0, 110.0, gloss*gloss)) * gloss;
+    float spec2 = pow(max(dot(n, normalize(normalize(up + vec3(0.3,0.0,0.5)) + v)), 0.0), mix(8.0, 140.0, gloss*gloss)) * gloss;
+    float rimUp = pow(1.0 - ndv, 3.0) * smoothstep(-0.15, 0.65, dot(n, up)), rimDn = pow(1.0 - ndv, 3.0) * smoothstep(0.0, 0.8, -dot(n, up));
+    vec3 c = base*(vec3(1.0,0.66,0.34)*dif*0.90 + vec3(0.34,0.36,0.42)*fill*0.42 + vec3(0.040,0.026,0.030));
+    c += vec3(1.0,0.72,0.38)*spec*1.2 + vec3(0.55,0.70,1.0)*spec2*0.45;
+    if (metal > 0.5) {                             // a mirror: the gold gas below, the cold dark above, a hard line between
+      vec3 rf = reflect(-v, n); float y = dot(rf, up) + 0.18*(big - 0.5);
+      vec3 env = mix(vec3(1.0,0.50,0.10)*(0.55 + 0.8*smoothstep(-0.7,-0.1,y)), vec3(0.012,0.016,0.032), smoothstep(-0.10, 0.02, y));
+      env += vec3(1.0,0.86,0.6)*1.3*exp(-pow((y + 0.14)*11.0, 2.0)) + vec3(0.20,0.34,0.70)*smoothstep(0.35, 0.95, y);
+      c = base*env*(0.55 + 0.45*gloss) + vec3(1.0,0.8,0.5)*spec*1.6 + base*0.03;
+    }
+    c += base*fuzz*pow(1.0 - ndv, 1.6)*vec3(0.9,0.55,0.30)*0.55;
+    c *= (0.22 + 0.78*vAo)*glow;
+    c += (vec3(0.26,0.50,1.0)*rimUp*0.85 + vec3(1.0,0.40,0.06)*rimDn*0.9) * (0.4 + 0.6*vAo)*glow;
+    return c;
+  }
+  void main(){ vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n; vec3 v = normalize(-vP), L = normalize(vCore - vP);
+    float heat = clamp(pow(3.0/vR, 1.15), 0.0, 1.0);
+    float face = max(dot(n, L), 0.0), rim = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 2.5);
+    vec3 hot = mix(mix(vec3(0.55,0.055,0.012), vec3(1.0,0.42,0.06), smoothstep(0.2,0.55,heat)), vec3(1.0,0.82,0.52), smoothstep(0.55,0.95,heat));
+    if (pal > 0.5) hot = mix(vec3(0.45,0.03,0.14), vec3(1.0,0.5,0.55), heat);
+    if (vThread < -0.5) {                          // holding the edge of the opening: full colour, a gold lip from the fire behind
+      vec3 c = stuff(n, v, hot)*1.05 + vec3(1.0,0.62,0.18)*(rim*0.8)*glow; gl_FragColor = vec4(c, 1.0); return; }
+    float close_ = smoothstep(3.4, 1.5, -vP.z);
+    vec3 c = vec3(0.008,0.003,0.002) + hot * (face*face*1.1 + rim*(0.10 + 1.6*face) + vLit*0.05) * (0.30 + 1.2*heat) * glow;
+    vec3 paint = mix(vTint, vec3(0.80,0.66,0.40), vLit);
+    c += paint * vec3(1.0,0.78,0.52) * 0.4 * smoothstep(7.0, 2.0, -vP.z) * max(dot(n, normalize(vec3(-0.45,0.55,0.70))), 0.0) * glow;
+    c = mix(c, hot*0.035, smoothstep(5.0, 22.0, -vP.z));                          // the haze of the disk, by depth
+    if (close_ > 0.001) c = mix(c, stuff(n, v, hot), close_);
+    c += hot * max(vThread, 0.0) * (0.55 + 0.9*rim) * glow;                        // far off each one is a thread of the fire
+    gl_FragColor = vec4(c, 1.0); }`;
+const TINTS = [[0.11, 0.22, 0.38], [0.70, 0.58, 0.36], [0.46, 0.045, 0.028], [0.055, 0.22, 0.11]];
+export function buildRayHole(T, renderer, opts = {}) {
   THREE = T;
-  const u = {
-    noise: { value: noiseTex }, atlas: { value: atlasTex }, fullRes: { value: new THREE.Vector2() }, cropOff: { value: new THREE.Vector2() }, jitter: { value: new THREE.Vector2() },
-    centre: { value: new THREE.Vector2() }, tanHalf: { value: new THREE.Vector2() }, camPos: { value: new THREE.Vector3() }, camR: { value: new THREE.Vector3() },
-    camU: { value: new THREE.Vector3() }, camF: { value: new THREE.Vector3() }, tau: { value: 0 }, pixAng: { value: 0.001 }, seed: { value: 0 },
-    uDisk: { value: 1 }, uSky: { value: 1 }, uStars: { value: 1 }, uNebula: { value: 1 }, uDoppler: { value: 1 }, uProbe: { value: 0 },
-    uPal: { value: 0 }, uToys: { value: 0 }, uBeam: { value: 1.0 }, uFall: { value: 2.9 }, uGain: { value: 4.6 }, lodBase: { value: 2 }, voidDir: { value: new THREE.Vector3(0, 1, 0) }, voidAng: { value: 0 },
-  };
-  const mat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VS, fragmentShader: FS, uniforms: u, depthTest: false, depthWrite: false });
-  const scene = new THREE.Scene(), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); quad.frustumCulled = false; scene.add(quad);
-  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const probe = new Uint16Array(4);
-  return {
-    u,
-    // drawn in tiles, with a read-back after each, so that no single GPU submission runs long (Windows resets the device at ~2 s)
-    draw(renderer, target, tile = 270) {
-      const w = target.width, h = target.height;
-      const auto = renderer.autoClear; renderer.autoClear = false;
-      for (let y = 0; y < h; y += tile) for (let x = 0; x < w; x += tile) {
-        target.scissorTest = true; target.scissor.set(x, y, Math.min(tile, w - x), Math.min(tile, h - y));
-        renderer.setRenderTarget(target); renderer.render(scene, cam);
-        renderer.readRenderTargetPixels(target, x, y, 1, 1, probe);
+  const noiseTex = opts.noise ?? noiseVolume(T).tex;
+  const V = (a) => new T.Vector3(...a);
+  const u = {};
+  for (const [k, v] of Object.entries({ tau: 0, pixAng: 0.001, seed: 0, uDisk: 1, uSky: 1, uStars: 1, uNebula: 1, uDoppler: 1, uProbe: 0, uPal: 0, uToys: 1, uBeam: 1.0, uFall: 2.9, uGain: 6.2,
+    uGlow: 1, uSpin: 0, uExact: 0, uWhip: 0, uJoy: 0, uClose: 0, uDip: 0, uDipPhi: Math.PI / 2, uDroop: 0, uLift: 0, uHop: 0, uFast: 0, gapOpen: 0, gapSize: 0.52, camDist: 25, voidAng: 0 })) u[k] = { value: v };
+  u.noise = { value: noiseTex };
+  for (const k of ['fullRes', 'cropOff', 'jitter', 'centre', 'tanHalf', 'gapC']) u[k] = { value: new T.Vector2() };
+  for (const k of ['camPos', 'camR', 'camU', 'camF', 'nearDir']) u[k] = { value: new T.Vector3() };
+  u.voidDir = { value: new T.Vector3(0, 1, 0) }; u.skyM = { value: new T.Matrix3() };
+  const mat = new T.ShaderMaterial({ glslVersion: T.GLSL3, vertexShader: VS, fragmentShader: FS, uniforms: u, depthTest: false, depthWrite: false });
+  const flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const quad = new T.Mesh(new T.PlaneGeometry(2, 2), mat); quad.frustumCulled = false; const qs = new T.Scene(); qs.add(quad);
+  // the picture plus, in alpha, the distance of the first solid gas: written back as depth so that things can pass behind it
+  const blit = new T.ShaderMaterial({ glslVersion: T.GLSL3, depthTest: true, depthWrite: true, depthFunc: T.AlwaysDepth, uniforms: { tex: { value: null }, nf: { value: new T.Vector2(0.02, 200) } },
+    vertexShader: VS, fragmentShader: `precision highp float; uniform sampler2D tex; uniform vec2 nf; out vec4 o;
+      void main(){ vec4 c = texelFetch(tex, ivec2(gl_FragCoord.xy), 0); o = vec4(c.rgb, 1.0); float z = clamp(c.a, nf.x, nf.y);
+        float d = (nf.y + nf.x)/(nf.y - nf.x) - 2.0*nf.y*nf.x/((nf.y - nf.x)*z); gl_FragDepth = c.a > 9000.0 ? 1.0 : d*0.5 + 0.5; }` });
+  const bq = new T.Mesh(new T.PlaneGeometry(2, 2), blit); bq.frustumCulled = false; const bs = new T.Scene(); bs.add(bq);
+  let holeRT = null;
+
+  /* the things riding the disk: scattered ones, rows along the filaments where we dive, riders of the crown, holders of the gap */
+  const R = rng(21), props = buildProps(T, 0), fineProps = buildProps(T, 1), heroProps = buildProps(T, 2), midProps = buildProps(T, 3), count = opts.count ?? 2600;
+  const toyU = { glow: { value: 1 }, pal: { value: 0 } };
+  const toyMat = new T.ShaderMaterial({ vertexShader: TOY_VS, fragmentShader: TOY_FS, uniforms: toyU, side: T.DoubleSide });
+  const toys = new T.Scene();
+  const family = (items, geos) => geos.map((p, k) => {
+    const list = items.filter((it) => it.type === k), n = Math.max(1, list.length), geo = p.geo.clone();
+    const tint = new T.InstancedBufferAttribute(new Float32Array(n * 3), 3), thread = new T.InstancedBufferAttribute(new Float32Array(n), 1);
+    list.forEach((it, i) => tint.array.set(TINTS[(it.tint ?? i) % 4], i * 3));
+    geo.setAttribute('tint', tint); geo.setAttribute('thread', thread);
+    const m = new T.InstancedMesh(geo, toyMat, n); m.count = list.length; m.frustumCulled = false; toys.add(m); return { m, list, thread };
+  });
+  const scattered = [];
+  for (let i = 0; i < count; i++) {
+    const hero = i % 26 === 0, r = hero ? 6 + R() * 4 : 3.9 + Math.pow(R(), 0.8) * 6.8;      // the few that can be made out from far off
+    scattered.push({ type: i % 12, r, ph: R() * Math.PI * 2, hero, y: (hero ? 0.14 : 0.03) + Math.pow(R(), 3) * (hero ? 0.2 : 0.4), s: hero ? 0.34 + R() * 0.3 : 0.035 + Math.pow(R(), 2.5) * 0.11,
+      axis: V([R() - 0.5, R() - 0.5, R() - 0.5]).normalize(), a: R() * 6.28, w: (R() - 0.5) * 0.9 });
+  }
+  // rows: each follows an orbit, as the filaments do, with fire left open between them. bear, clock, boot, kite and cup lead.
+  const lead = [0, 1, 11, 6, 7], rest = [2, 3, 4, 5, 8, 9, 10], rows = [];
+  if (opts.dive !== false && opts.bed !== false) {
+    let row = 0;
+    for (let r = 6.9; r < 9.55; r += 0.122, row++) {
+      const step = 0.098, n = Math.floor(r * 0.62 / step);
+      for (let i = 0; i < n; i++) {
+        if (R() < 0.06) continue;
+        const type = R() < 0.72 ? lead[(i + row * 2) % 5] : rest[Math.floor(R() * 7)];
+        const u = R(), size = u < 0.50 ? 0 : u < 0.85 ? 1 : 2;              // small low down, middling, a few large on top
+        rows.push({ type, r: r + (R() - 0.5) * 0.09, ph: Math.PI / 2 - 0.31 + (i + R() * 0.6 + (row % 2) * 0.5) * step / r,
+          y: [0.012, 0.045, 0.085][size] + R() * 0.035, s: [0.068, 0.118, 0.19][size] * (0.9 + R() * 0.2),
+          yaw: (R() - 0.5) * 1.6, tilt: (R() - 0.5) * 1.0, roll: (R() - 0.5) * 2.2, turn: (R() < 0.5 ? -1 : 1) * (0.12 + Math.pow(R(), 2) * 0.75), tint: Math.floor(R() * 4) });
       }
-      target.scissorTest = false; renderer.autoClear = auto;
-    },
+    }
+    // the ones close to the lens
+    for (const [type, dx, dz, y, s, tint, yaw, roll] of [[0, -0.15, 0.15, 0.14, 0.20, 1, 0.3, 0.2], [1, 0.14, 0.04, 0.11, 0.17, 2, -0.35, -0.25], [7, 0.01, 0.25, 0.17, 0.14, 3, 0.25, 0.1], [6, 0.20, -0.16, 0.13, 0.17, 2, -0.2, 0.4], [11, -0.19, -0.09, 0.10, 0.16, 0, 0.5, -0.3],
+      [8, 0.18, 0.21, 0.12, 0.17, 0, -0.4, 0.15], [5, -0.04, -0.21, 0.09, 0.19, 1, 0.2, 0.55], [0, 0.25, -0.01, 0.07, 0.14, 2, -0.6, -0.5]])
+      rows.push({ type, r: Math.hypot(dx, 8.6 + dz), ph: Math.atan2(8.6 + dz, dx) - 0.012, y, s, tint, yaw, tilt: 0.12, roll, turn: (R() - 0.5) * 0.3, hero: true });
+  }
+  // seven things, each big enough to be named on a phone, leaning on the edge of the opening: [type, tint, x, y, lean, size] in the suit's own units
+  const riders = [], holders = [[0, 1, 0.43, 0.09, -0.3, 0.29], [1, 2, -0.43, 0.11, 0.25, 0.25], [6, 0, -0.27, 0.41, 0.35, 0.23], [7, 3, 0.28, 0.385, -0.3, 0.21],
+    [11, 0, -0.475, -0.30, 0.1, 0.27], [8, 2, 0.485, -0.29, -0.1, 0.29], [5, 1, -0.40, -0.13, 0.55, 0.26]].map(([type, tint, x, y, lean, s], i) => ({ type, tint, x, y, lean, s, delay: i * 0.05 }));
+  for (let i = 0; i < 24; i++) riders.push({ type: [0, 1, 4, 6, 7, 8, 10, 11, 2, 5][i % 10], tint: i % 4, stream: i % 8, v: 0.2 + 0.62 * ((Math.floor(i / 8) + R() * 0.7) / 3), s: 1.05 + R() * 0.4, a: (R() - 0.5) * 1.2, w: (R() - 0.5) * 0.8 });
+  const off = (it) => Math.hypot(Math.cos(it.ph) * it.r, Math.sin(it.ph) * it.r - BED_AT[2]);      // how near the end of the dive
+  const sets = { scattered: family(scattered, props), rows: family(rows.filter((it) => !it.hero && off(it) >= 1.0), midProps), rowsNear: family(rows.filter((it) => !it.hero && off(it) < 1.0), fineProps),
+    rowsHero: family(rows.filter((it) => it.hero), heroProps), riders: family(riders, fineProps), holders: family(holders, heroProps) };
+  // alive: the hands of the clocks still go round
+  const clocks = rows.filter((it) => it.type === 1);
+  const handGeo = new T.BoxGeometry(0.022, 0.23, 0.012); handGeo.translate(0, 0.095, 0.14);
+  { const n = handGeo.attributes.position.count, c = new Float32Array(Math.max(1, clocks.length) * 3).fill(0.004); handGeo.setAttribute('lit', new T.BufferAttribute(new Float32Array(n), 1));
+    handGeo.setAttribute('mat', new T.BufferAttribute(new Float32Array(n).fill(4), 1)); handGeo.setAttribute('ao', new T.BufferAttribute(new Float32Array(n).fill(1), 1)); handGeo.setAttribute('hull', handGeo.attributes.normal);
+    handGeo.setAttribute('tint', new T.InstancedBufferAttribute(c, 3)); handGeo.setAttribute('thread', new T.InstancedBufferAttribute(new Float32Array(Math.max(1, clocks.length)), 1)); }
+  const hands = new T.InstancedMesh(handGeo, toyMat, Math.max(1, clocks.length)); hands.count = clocks.length; hands.frustumCulled = false; toys.add(hands);
+
+  /* embers between the things: a hot core, a soft skirt, wider and fainter the further from the focus */
+  const NE = 1500, eGeo = new T.InstancedBufferGeometry(), eA = new Float32Array(NE * 4);
+  eGeo.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)); eGeo.setIndex([0, 1, 2, 0, 2, 3]);
+  for (let i = 0; i < NE; i++) { const near = i % 2; eA.set([near ? Math.hypot((R() - 0.5) * 1.2, 8.6 + (R() - 0.5) * 1.2) : 7.0 + R() * 2.9, Math.PI / 2 + (R() - 0.5) * (near ? 0.14 : 0.8), 0.004 + Math.pow(R(), 2.2) * 0.2, R()], i * 4); }
+  eGeo.setAttribute('e', new T.InstancedBufferAttribute(eA, 4)); eGeo.instanceCount = NE;
+  const emberU = { time: { value: 0 }, spin: { value: 0 }, focus: { value: 1 }, fade: { value: 0 }, glow: { value: 1 }, pal: toyU.pal };
+  const embers = new T.Mesh(eGeo, new T.ShaderMaterial({ uniforms: emberU, transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+    vertexShader: `attribute vec4 e; uniform float time, spin, focus, fade; varying vec2 vQ; varying float vA, vK;
+      void main(){ float ph = e.y + spin + 0.085*(time - 6.0)/e.x;
+        vec3 w = vec3(cos(ph)*e.x, e.z + 0.012*sin(time*(1.0 + e.w*2.0) + e.w*40.0), sin(ph)*e.x);
+        vec4 mv = viewMatrix * vec4(w, 1.0); float d = -mv.z;
+        float s = 0.0022 + 0.005*e.w*e.w*e.w, blur = abs(d - focus)*0.012, q = s + blur;
+        vQ = position.xy; vK = e.w; vA = pow(s/q, 1.3) * smoothstep(0.08, 0.25, d) * smoothstep(5.5, 2.5, d) * fade * (0.55 + 0.45*sin(time*(2.0 + 3.0*e.w) + e.w*77.0));
+        mv.xy += position.xy*q*3.2; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float glow, pal; varying vec2 vQ; varying float vA, vK;
+      void main(){ float r = length(vQ)*3.2; if (r > 3.2) discard;
+        vec3 c = mix(vec3(1.0,0.22,0.015), vec3(1.0,0.55,0.10), vK); if (pal > 0.5) c = vec3(1.0,0.12,0.25);
+        float core = exp(-r*r*1.6), halo = exp(-r*1.7)*(1.0 - r/3.2);
+        gl_FragColor = vec4((mix(c, vec3(1.0,0.86,0.55), core)*core*1.25 + c*halo*0.32) * vA * glow, 1.0); }` }));
+  embers.frustumCulled = false; embers.renderOrder = 3; toys.add(embers);
+
+  /* the crown: eight streams that peel off the near sheet's own threads, turning with it, and rise */
+  const NS = 8, NB = 46, NJ = 48;
+  const streamU = { time: { value: 0 }, glow: { value: 1 }, grow: { value: 0 }, pal: toyU.pal };
+  const streamMat = new T.ShaderMaterial({ uniforms: streamU, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide,
+    vertexShader: `attribute vec3 st; varying vec3 vS; void main(){ vS = st; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `uniform float time, glow, grow, pal; varying vec3 vS;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(41.3,289.1)))*43758.5453); }
+      float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+      void main(){ float x = vS.x, v = vS.y, seed = vS.z;
+        float beads = vn(vec2(seed*53.0, v*11.0 - time*2.6));
+        float a = pow(max(1.0 - x*x, 0.0), 0.7) * (0.25 + 1.6*beads*beads) * smoothstep(0.0, 0.07, v) * (0.16 + pow(max(1.0 - v, 0.0), 1.5)) * smoothstep(1.0, 0.86, v) * (0.3 + seed*seed);
+        vec3 root = vec3(1.0, 0.58, 0.13), mid = vec3(1.0, 0.26, 0.018), tip = vec3(0.62, 0.075, 0.012);
+        if (pal > 0.5) { root = vec3(1.0,0.36,0.44); mid = vec3(1.0,0.075,0.19); tip = vec3(0.30,0.012,0.17); }
+        vec3 c = mix(mix(root, mid, smoothstep(0.1, 0.55, v)), tip, smoothstep(0.55, 1.0, v));
+        a *= 1.0 + 1.6*exp(-v*6.0);
+        gl_FragColor = vec4(c * a * glow * 0.50 * min(1.0, grow*3.0), 1.0); }` });
+  const sGeo = new T.BufferGeometry(), sPos = new T.BufferAttribute(new Float32Array(NS * NB * (NJ + 1) * 2 * 3), 3), sDat = new T.BufferAttribute(new Float32Array(NS * NB * (NJ + 1) * 2 * 3), 3), sIdx = [];
+  for (let i = 0; i < NS * NB; i++) for (let j = 0; j < NJ; j++) { const a = i * (NJ + 1) * 2 + j * 2; sIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  sGeo.setIndex(sIdx); sGeo.setAttribute('position', sPos); sGeo.setAttribute('st', sDat);
+  const streamMesh = new T.Mesh(sGeo, streamMat); streamMesh.frustumCulled = false; streamMesh.renderOrder = 2; toys.add(streamMesh);
+  const heights = [1.0, 0.68, 0.88, 0.6, 0.97, 0.74, 0.92, 0.64];
+  const streams = heights.map((h, i) => ({ da: [-2.55, -2.05, -1.6, -1.2, 0.95, 1.3, 1.7, 2.15][i] + (R() - 0.5) * 0.12, r: 4.4 + (i % 3) * 0.6 + R() * 0.4, h: h * 9.6, delay: R() * 0.22,
+    strands: Array.from({ length: NB }, () => ({ dr: (R() - 0.5) * 1.7, dp: (R() - 0.5) * 0.5, w: 0.016 + Math.pow(R(), 3) * 0.055, seed: R(), dh: 0.62 + R() * 0.5 })) }));
+  // v 0 lies along the disk, turning with it; it lifts off as it goes
+  const along = (s, b, v, camPhi, grow, out) => {
+    const k = clamp((grow - s.delay) / (1 - s.delay)), h = s.h * k * (b?.dh ?? 1), turn = 2.15 * v + 1.0 * Math.pow(v, 5);
+    const up = h * Math.sin(turn) * Math.pow(v, 0.35), bend = -h * 0.62 * (1 - Math.cos(turn)) * v;    // rising, then curling over with the turning
+    const ph = camPhi + s.da + (b?.dp ?? 0) * (1 - v) + 0.9 * v + 0.045 * v * Math.sin(v * 8 + (b?.seed ?? 0) * 40 + 2.2 * tNow), r = s.r + (b?.dr ?? 0) * (1 - 0.75 * v) + 1.2 * v * v * k;
+    return out.set(Math.cos(ph) * r + Math.sin(camPhi) * bend, up + 0.02, Math.sin(ph) * r - Math.cos(camPhi) * bend);
   };
+  const camera = new T.PerspectiveCamera(); camera.matrixAutoUpdate = false;
+
+  let pose = {}, Q = new T.Quaternion(), tNow = 0;
+  const heightAt = (r, ph) => {
+    const P = pose, d = Math.max(r - 3.2, 0), e = Math.max(r - 4, 0), az = P.dipDir ?? 0, dipPhi = Math.atan2(Math.cos(az), Math.sin(az));
+    let h = -Math.tan(P.dip ?? 0) * d * smooth(0.1, 1, Math.cos(ph - dipPhi)) + (Math.tan(P.lift ?? 0) * 0.6 - Math.tan(P.droop ?? 0)) * e;
+    if (P.hop > 0 && P.hop < 1) { const a = wrap(ph - 2 * Math.PI * P.hop - dipPhi); h += 0.5 * Math.exp(-a * a * 7) * Math.sin(Math.PI * P.hop) * smooth(3.5, 6, r); }
+    if (P.whip > 0 && P.whip < 1) { const a = wrap(ph - dipPhi - 2 * Math.PI * P.whip - 0.22 * (r - 6)); h += 1.5 * Math.exp(-a * a * (a > 0 ? 60 : 7)) * Math.sin(a * 7 + 1.3) * Math.sin(Math.PI * P.whip) * smooth(3.2, 6, r); }
+    return h;
+  };
+
+  function set(p = {}) {
+    pose = p;
+    const still = clamp(p.still ?? 0); tNow = p.stillAt !== undefined ? (p.t ?? 0) + (p.stillAt - (p.t ?? 0)) * still : (p.t ?? 0);
+    u.tau.value = 40 + tNow * 4.2;
+    u.uGlow.value = p.glow ?? 1; u.uSpin.value = p.spin ?? 0; u.uDip.value = p.dip ?? 0; u.uDroop.value = p.droop ?? 0; u.uLift.value = p.lift ?? 0;
+    u.uHop.value = p.hop ?? 0; u.uToys.value = p.toys ?? 1; u.uPal.value = p.pal ?? 0; u.uFast.value = p.fast ? 1 : 0;
+    u.uDisk.value = p.disk ?? 1; u.uSky.value = p.sky ?? 1; u.uDoppler.value = p.doppler ?? 1; u.uProbe.value = p.probe ?? 0; u.uWhip.value = p.whip ?? 0; u.uJoy.value = p.joy ?? 0; u.uExact.value = p.exact ?? 0;
+    const az = p.dipDir ?? 0; u.uDipPhi.value = Math.atan2(Math.cos(az), Math.sin(az));
+    u.gapOpen.value = smooth(0, 1, p.gap?.open ?? 0); u.gapC.value.set(...(p.gap?.centre ?? [0, -0.3])); u.gapSize.value = p.gap?.size ?? 0.52;
+    u.voidAng.value = p.void?.ang ?? 0; if (p.void?.dir) u.voidDir.value.set(...p.void.dir).normalize();
+    // tilt and cock turn the whole disk; the hole is round, so turning the camera the other way is exact
+    Q.setFromAxisAngle(new T.Vector3(1, 0, 0), p.tilt ?? 0);
+    if (p.cock?.amount) { const d = p.cock.dir ?? 0; Q.premultiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(Math.cos(d), 0, -Math.sin(d)), p.cock.amount)); }
+    u.skyM.value.setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(Q));
+    toyU.glow.value = p.glow ?? 1; toyU.pal.value = p.pal ?? 0;
+  }
+
+  function render(target, cam, sm = {}) {
+    const fullW = sm.fullW ?? target.width, fullH = sm.fullH ?? target.height, jit = sm.jitter ?? [0, 0], inv = Q.clone().invert();
+    const pos = V(cam.pos), f = V(cam.target).sub(pos).normalize();
+    const r0 = new T.Vector3().crossVectors(f, new T.Vector3(0, 1, 0)).normalize(), u0 = new T.Vector3().crossVectors(r0, f), roll = cam.roll ?? 0;
+    const right = r0.clone().multiplyScalar(Math.cos(roll)).addScaledVector(u0, Math.sin(roll)), up = u0.clone().multiplyScalar(Math.cos(roll)).addScaledVector(r0, -Math.sin(roll));
+    for (const x of [pos, f, right, up]) x.applyQuaternion(inv);
+    const tv = Math.tan((cam.vfov ?? 0.768) / 2), th = tv * fullW / fullH, c = cam.centre ?? [0, 0];
+    u.uClose.value = smooth(5.0, 1.2, pos.distanceTo(V(BED_AT)));
+    u.camPos.value.copy(pos); u.camF.value.copy(f); u.camR.value.copy(right); u.camU.value.copy(up);
+    u.centre.value.set(c[0], c[1]); u.tanHalf.value.set(th, tv); u.pixAng.value = 2 * tv / fullH; u.camDist.value = pos.length();
+    u.fullRes.value.set(fullW, fullH); u.cropOff.value.set(...(sm.crop ?? [0, 0])); u.jitter.value.set(jit[0], jit[1]); u.seed.value = sm.seed ?? 0.5;
+    u.nearDir.value.set(pos.x, 0, pos.z).normalize();
+
+    const fast = pose.fast, things = (pose.toys ?? 1) > 0 && (pose.disk ?? 1) > 0 && !pose.probe;
+    if (things && (!holeRT || holeRT.width !== target.width || holeRT.height !== target.height)) holeRT = new T.WebGLRenderTarget(target.width, target.height, { type: T.HalfFloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+    const into = things ? holeRT : target, auto = renderer.autoClear, probe = new Uint16Array(4), tile = 180;
+    renderer.autoClear = false;
+    // tiles with a read-back after each, so that no single GPU submission runs long (Windows resets the device at ~2 s)
+    for (let y = 0; y < into.height; y += tile) for (let x = 0; x < into.width; x += tile) {
+      into.scissorTest = true; into.scissor.set(x, y, Math.min(tile, into.width - x), Math.min(tile, into.height - y));
+      renderer.setRenderTarget(into); renderer.render(qs, flat); renderer.readRenderTargetPixels(into, x, y, 1, 1, probe);
+    }
+    into.scissorTest = false;
+    if (!things) { renderer.autoClear = auto; return; }
+    blit.uniforms.tex.value = holeRT.texture; renderer.setRenderTarget(target); renderer.clear(); renderer.render(bs, flat);
+
+    // the same pinhole as the rays, for the instanced things
+    camera.matrixWorld.makeBasis(right, up, f.clone().negate()).setPosition(pos); camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+    const n = 0.02, far = 200, W = target.width, H = target.height;
+    camera.projectionMatrix.makePerspective(-n * th, n * th, n * tv, -n * tv, n, far);
+    const e = camera.projectionMatrix.elements, sx = fullW / W, sy = fullH / H, off = sm.crop ?? [0, 0];
+    e[0] *= sx; e[5] *= sy;
+    e[8] = -c[0] * sx - (sx - 1 - 2 * off[0] / W) + 2 * jit[0] / W; e[9] = -c[1] * sy - (sy - 1 - 2 * off[1] / H) + 2 * jit[1] / H;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+
+    const camPhi = Math.atan2(pos.z, pos.x), dist = pos.length(), M = new T.Matrix4(), q = new T.Quaternion(), q2 = new T.Quaternion(), P = new T.Vector3(), S = new T.Vector3(), E = new T.Euler();
+    const approach = smooth(23, 13, dist);                             // far off only the few large ones show
+    const crown = pose.crown ?? 0, gapO = pose.gap?.open ?? 0, shown = (pose.toys ?? 1) * (1 - smooth(0, 0.5, gapO));
+    const faceUp = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -Math.PI / 2), Yv = new T.Vector3(0, 1, 0), Zv = new T.Vector3(0, 0, 1);
+    const put = (set, i, sc, thread = 0, sx = 1) => { M.compose(P, q, S.set(sc * sx, sc / Math.sqrt(sx), sc / Math.sqrt(sx))); set.m.setMatrixAt(i, M); set.thread.array[i] = thread; };
+    const done = (set) => { set.m.instanceMatrix.needsUpdate = true; set.thread.needsUpdate = true; };
+    for (const set of sets.scattered) {
+      set.list.forEach((it, i) => {
+        const ph = it.ph + (pose.spin ?? 0) + Math.sqrt(0.5 / (it.r ** 3)) * (40 + tNow * 4.2);
+        P.set(Math.cos(ph) * it.r, heightAt(it.r, ph) + it.y, Math.sin(ph) * it.r);
+        q.setFromAxisAngle(it.axis, it.a + tNow * it.w);
+        const inRows = it.r > 6.5 ? smooth(2, 6, P.distanceTo(pos)) : 1;          // near to, the ordered rows take over
+        put(set, i, it.s * smooth(0.25, 0.75, Math.cos(ph - camPhi)) * shown * (it.hero ? 1 : fast ? 0 : approach) * smooth(0.3, 1.2, P.distanceTo(pos)) * inRows);
+      });
+      done(set);
+    }
+    // rows: threads of light far off that open into things as we come to them
+    let hand = 0;
+    const flow = tNow - 6;                                              // they stream along the orbit, slowly enough to be read
+    for (const set of [...sets.rows, ...sets.rowsNear, ...sets.rowsHero]) {
+      set.list.forEach((it, i) => {
+        const ph = it.ph + (pose.spin ?? 0) + 0.075 * flow / it.r;
+        P.set(Math.cos(ph) * it.r, heightAt(it.r, ph) + it.y, Math.sin(ph) * it.r);
+        const d = P.distanceTo(pos), born = fast ? 0 : smooth(7.5, 4.5, d) * shown, open = smooth(4.2, 1.5, d + (i % 7) * 0.12);
+        // face the sky, head towards the core, lying along the orbit
+        q.setFromAxisAngle(Yv, Math.PI / 2 - ph).multiply(faceUp); E.set(it.tilt * open, it.yaw * open, (it.roll + it.turn * flow) * open); q.multiply(q2.setFromEuler(E));
+        if (it.type === 8) q.multiply(q2.setFromAxisAngle(Zv, Math.sin(tNow * 2.4 + i) * 0.22));                 // a rocking horse still rocks
+        if (it.type === 9 || it.type === 7 && it.hero) q.multiply(q2.setFromAxisAngle(Yv, tNow * 1.3 + i));      // a globe and a music box still turn
+        put(set, i, it.s * born * smooth(0.36, 0.70, d) * (0.45 + 0.55 * open), (1 - open) * born * (it.hero ? 0.2 : 0.55), 1 + 3.2 * (1 - open));
+        if (it.type === 1) { q.multiply(q2.setFromAxisAngle(Zv, -tNow * 2.6 - i)); M.compose(P, q, S.setScalar(it.s * born * open)); hands.setMatrixAt(hand++, M); }
+      });
+      done(set);
+    }
+    hands.instanceMatrix.needsUpdate = true;
+    // the crown's riders
+    for (const set of sets.riders) {
+      set.list.forEach((it, i) => {
+        const st = streams[it.stream], v = it.v * (0.45 + 0.55 * smooth(0, 1, crown));
+        along(st, null, v, camPhi, crown, P); P.x += Math.cos(camPhi) * 0.25; P.z += Math.sin(camPhi) * 0.25;
+        q.setFromRotationMatrix(camera.matrixWorld).multiply(q2.setFromAxisAngle(Zv, it.a + tNow * it.w));
+        put(set, i, it.s * smooth(0.15, 0.6, crown) * (1 - 0.3 * v), 0.16);
+      });
+      done(set);
+    }
+    // holding the gap: a polite line round the edge, each coming from a little way off and stopping dead
+    const G = pose.gap ?? {}, gc = G.centre ?? [0, -0.3], gs = G.size ?? 0.52, k = gs * (0.3 + 0.7 * smooth(0, 1, gapO));
+    for (const set of sets.holders) {
+      set.list.forEach((it, i) => {
+        const come = smooth(it.delay, it.delay + 0.6, gapO), away = 1 + (1 - come) * 0.6;
+        const sx = gc[0] + it.x * away * k / 0.5625 - c[0], sy = gc[1] + it.y * away * k - c[1];          // screen ndc
+        const dir = f.clone().addScaledVector(right, sx * th).addScaledVector(up, sy * tv).normalize();
+        const t = 0.74 * (dir.y < -0.05 ? Math.min(-(pos.y - 0.6) / dir.y, pos.length() * 1.2) : pos.length() * 0.6);   // well clear of the sheet, so none is cut by it
+        P.copy(pos).addScaledVector(dir, t);
+        E.set(0.04, 0.22 * Math.sign(-it.x), it.lean + (1 - come) * it.lean + Math.sin(tNow * 1.3 + i * 2.1) * 0.05);
+        q.setFromRotationMatrix(camera.matrixWorld).multiply(q2.setFromEuler(E));
+        put(set, i, it.s * k * 2 * tv * t * dir.dot(f) * 0.5 * smooth(0.02, 0.3, gapO), -1);   // suit units: 1 spans gapSize/2 of the frame height
+      });
+      done(set);
+    }
+    { const away = pos.distanceTo(V(BED_AT));
+      embers.visible = !fast && away < 5.5 && opts.dive !== false && opts.bed !== false;
+      emberU.time.value = tNow; emberU.spin.value = pose.spin ?? 0; emberU.focus.value = Math.max(0.3, away); emberU.fade.value = smooth(5.5, 3.0, away) * shown; emberU.glow.value = pose.glow ?? 1; }
+    streamMesh.visible = crown > 0.001;
+    if (crown > 0.001) {
+      streamU.time.value = tNow; streamU.glow.value = pose.glow ?? 1; streamU.grow.value = crown;
+      const A = new T.Vector3(), B = new T.Vector3(), side = new T.Vector3(); let v = 0;
+      for (const st of streams) for (const b of st.strands) for (let j = 0; j <= NJ; j++) {
+        const u_ = j / NJ; along(st, b, u_, camPhi, crown, A); along(st, b, u_ + 0.01, camPhi, crown, B);
+        side.subVectors(B, A).cross(S.subVectors(pos, A)).normalize().multiplyScalar(b.w * (1 - 0.6 * u_));
+        for (const x of [-1, 1]) { sPos.array.set([A.x + side.x * x, A.y + side.y * x, A.z + side.z * x], v * 3); sDat.array.set([x, u_, b.seed], v * 3); v++; }
+      }
+      sPos.needsUpdate = sDat.needsUpdate = true;
+    }
+    renderer.setRenderTarget(target); renderer.render(toys, camera);
+    renderer.autoClear = auto;
+  }
+  set({});
+  return { set, render, heightAt, u };
 }
 
 export function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
 const N = 128;
-export function noiseVolume(T, seed = 7) {
-  THREE = T;
+export function noiseVolume(THREE, seed = 7) {
   const sum = new Float32Array(N * N * N * 4);
   for (let ch = 0; ch < 4; ch++) {
     const R = rng(seed + ch * 101);
@@ -379,13 +743,4 @@ export function noiseVolume(T, seed = 7) {
   tex.format = THREE.RGBAFormat; tex.type = THREE.UnsignedByteType; tex.minFilter = tex.magFilter = THREE.LinearFilter;
   tex.wrapS = tex.wrapT = tex.wrapR = THREE.RepeatWrapping; tex.unpackAlignment = 1; tex.needsUpdate = true;
   return { tex, data, N };
-}
-
-/* the twelve things of props.js, front on, white on black, in a 4 x 3 sheet */
-export function toyAtlas(T, renderer, cell = 128) {
-  const rt = new T.WebGLRenderTarget(cell * 4, cell * 3, { generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, samples: 4 });
-  const scene = new T.Scene(), cam = new T.OrthographicCamera(0, 4, 3, 0, -5, 5), white = new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide });
-  buildProps(T, 1).forEach((p, k) => { const m = new T.Mesh(p.geo, white); m.scale.setScalar(0.92); m.position.set((k % 4) + 0.5, Math.floor(k / 4) + 0.5, 0); scene.add(m); });
-  const old = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, cam); renderer.setRenderTarget(old);
-  return rt.texture;
 }

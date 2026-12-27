@@ -4,13 +4,13 @@
    buildProps(THREE, lod) -> [{ name, geo, spike }]   lod 0 = far, 1 = close. spike = good for breaking an outline. */
 
 export function buildProps(THREE, lod = 0) {
-  const S = lod ? 16 : 7, H = lod ? 10 : 5, T = lod ? 6 : 4;
+  const S = [7, 16, 28, 11][lod], H = [5, 10, 18, 7][lod], T = [4, 6, 9, 5][lod];
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
   let parts = [];
-  const add = (g, { p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], lit = 0 } = {}) => {
+  const add = (g, { p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], lit = 0, m: mt } = {}) => {
     const m = new THREE.Matrix4().compose(V(...p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...r)), V(...s));
-    const n = g.index ? g.toNonIndexed() : g.clone(); n.applyMatrix4(m); parts.push({ g: n, lit });
+    const n = g.index ? g.toNonIndexed() : g.clone(); n.applyMatrix4(m); parts.push({ g: n, lit, mt });
   };
   const ball = (r, o) => add(new THREE.SphereGeometry(r, S, H), o);
   const box = (x, y, z, o) => add(new THREE.BoxGeometry(x, y, z), o);
@@ -27,11 +27,14 @@ export function buildProps(THREE, lod = 0) {
     const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false }); g.translate(0, 0, -depth / 2); add(g, o);
   };
 
-  const finish = (name, spike) => {
+  const finish = (name, spike, base = 0) => {     // base: what it is made of (0 paint, 1 cloth, 2 metal, 3 paper, 4 button, 5 dial, 6 wood, 7 glaze)
     let n = 0; for (const q of parts) n += q.g.attributes.position.count;
     const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), lit = new Float32Array(n);
     let o = 0;
     for (const q of parts) { pos.set(q.g.attributes.position.array, o * 3); nor.set(q.g.attributes.normal.array, o * 3); lit.fill(q.lit, o, o + q.g.attributes.position.count); o += q.g.attributes.position.count; }
+    const mat = new Float32Array(n), own = new Int32Array(n);
+    { let at = 0; parts.forEach((q, k) => { const c = q.g.attributes.position.count; mat.fill(q.mt ?? base, at, at + c); own.fill(k, at, at + c); at += c; }); }
+    const count = parts.length;
     parts = [];
     const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
     for (let i = 0; i < n * 3; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]); }
@@ -42,7 +45,19 @@ export function buildProps(THREE, lod = 0) {
     for (let i = 0; i < n; i++) { const q = key(i); let s = sum.get(q); if (!s) sum.set(q, (s = V(0, 0, 0))); s.x += nor[i * 3]; s.y += nor[i * 3 + 1]; s.z += nor[i * 3 + 2]; }
     const hull = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { const s = sum.get(key(i)); const L = s.length(); const v = L > 1e-4 ? [s.x / L, s.y / L, s.z / L] : [nor[i * 3], nor[i * 3 + 1], nor[i * 3 + 2]]; hull.set(v, i * 3); }
+    // contact shading: how deep each point, pushed a little outwards, sits in another part's rounded bounds
+    const box = Array.from({ length: count }, () => [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]), ao = new Float32Array(n).fill(1);
+    for (let i = 0; i < n; i++) { const b = box[own[i]]; for (let a = 0; a < 3; a++) { b[a] = Math.min(b[a], pos[i * 3 + a]); b[a + 3] = Math.max(b[a + 3], pos[i * 3 + a]); } }
+    if (lod === 1 || lod === 2) for (let i = 0; i < n; i++) {
+      let deep = 0;
+      for (let k = 0; k < count; k++) if (k !== own[i]) {
+        let d = 0; for (let a = 0; a < 3; a++) { const c = (box[k][a] + box[k][a + 3]) / 2, h = (box[k][a + 3] - box[k][a]) / 2 + 0.035; d += ((pos[i * 3 + a] + nor[i * 3 + a] * 0.05 - c) / h) ** 2; }
+        deep = Math.max(deep, Math.min(1, Math.max(0, (1.35 - Math.sqrt(d)) / 0.6)));
+      }
+      ao[i] = 1 - 0.75 * deep;
+    }
     const g = new THREE.BufferGeometry();
+    g.setAttribute('mat', new THREE.BufferAttribute(mat, 1)); g.setAttribute('ao', new THREE.BufferAttribute(ao, 1));
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     g.setAttribute('hull', new THREE.BufferAttribute(hull, 3)); g.setAttribute('lit', new THREE.BufferAttribute(lit, 1));
     g.computeBoundingSphere();
@@ -58,23 +73,29 @@ export function buildProps(THREE, lod = 0) {
     ball(0.055, { p: [s * 0.2, 0.43, 0.06], s: [1, 1, 0.4], lit: 0.5 });
     ball(0.1, { p: [s * 0.3, -0.08, 0], s: [1.6, 0.85, 0.85], r: [0, 0, s * -0.55] });
     ball(0.12, { p: [s * 0.2, -0.46, 0.04], s: [1.05, 1.15, 0.9] });
-    ball(0.028, { p: [s * 0.085, 0.27, 0.21], lit: 1 });
+    if (!lod) ball(0.028, { p: [s * 0.085, 0.27, 0.21], lit: 1 });
+    else {
+      cyl(0.043, 0.043, 0.022, { p: [s * 0.09, 0.27, 0.222], r: [Math.PI / 2 - 0.1, 0, s * 0.28], m: 4 }); tor(0.036, 0.009, 6.283, { p: [s * 0.09, 0.27, 0.234], m: 4 });
+      for (const h of [-1, 1]) ball(0.008, { p: [s * 0.09 + h * 0.012, 0.27 + h * 0.006, 0.236], m: 5 });
+    }
   }
   ball(0.25, { p: [0, -0.2, 0], s: [1, 1.15, 0.8] });
   ball(0.095, { p: [0, 0.15, 0.19], s: [1.2, 0.9, 0.8], lit: 0.45 });
-  out.push(finish('bear', false));
+  if (lod) ball(0.028, { p: [0, 0.18, 0.268], s: [1.3, 0.9, 0.7], m: 4 });
+  out.push(finish('bear', false, 1));
 
   // 2 alarm clock: lit face, two bells, a hammer, splayed feet
   cyl(0.36, 0.36, 0.18, { r: [Math.PI / 2, 0, 0] });
-  cyl(0.29, 0.29, 0.02, { r: [Math.PI / 2, 0, 0], p: [0, 0, 0.1], lit: 0.75 });
+  cyl(0.29, 0.29, 0.02, { r: [Math.PI / 2, 0, 0], p: [0, 0, 0.1], lit: 0.75, m: 5 });
+  if (lod) for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; box(0.012, i % 3 ? 0.03 : 0.06, 0.008, { p: [Math.sin(a) * 0.235, Math.cos(a) * 0.235, 0.113], r: [0, 0, -a], m: 4 }); }
   tor(0.35, 0.035, 6.283, { p: [0, 0, 0.09] });
-  rod([0, 0, 0.13], [0, 0.22, 0.13], 0.025); rod([0, 0, 0.13], [0.16, -0.06, 0.13], 0.03);
+  rod([0, 0, 0.13], [0, 0.22, 0.13], 0.02, { m: 4 }); rod([0, 0, 0.13], [0.16, -0.06, 0.13], 0.024, { m: 4 });
   for (const s of [-1, 1]) {
     add(new THREE.SphereGeometry(0.17, S, H, 0, 6.283, 0, Math.PI / 2), { p: [s * 0.27, 0.34, 0], r: [0, 0, s * -0.65] });
     rod([s * 0.2, -0.27, 0], [s * 0.34, -0.5, 0], 0.035);
   }
   rod([0, 0.33, 0], [0, 0.52, 0], 0.025); ball(0.055, { p: [0, 0.53, 0] });
-  out.push(finish('clock', false));
+  out.push(finish('clock', false, 2));
 
   // 3 rowing boat: deep curved hull, a mast with a pennant, two oars
   prof([[-0.52, -0.08], [-0.4, -0.27], [-0.18, -0.36], [0.2, -0.36], [0.42, -0.24], [0.54, 0.0], [0.34, -0.09], [0, -0.12], [-0.3, -0.11]], 0.26);
@@ -99,7 +120,7 @@ export function buildProps(THREE, lod = 0) {
     box(0.58, 0.075, 0.48, { p: [0.01, -0.05, 0], r: [0.12, 0, 0] });
     for (const yy of [0.2, y, 0.5]) rod([-0.225, yy, -0.2], [-0.225, yy, 0.2], 0.035);
     rod([-0.25, -0.3, 0.2], [0.27, -0.3, 0.2], 0.022); }
-  out.push(finish('chair', true));
+  out.push(finish('chair', true, 6));
 
   // 6 trumpet: long pipe, flared bell, loop, three valves
   { const bell = [[0.02, 0], [0.03, 0.12], [0.06, 0.2], [0.12, 0.26], [0.22, 0.3]].map(([r, y]) => new THREE.Vector2(r, y));
@@ -109,14 +130,14 @@ export function buildProps(THREE, lod = 0) {
     tor(0.1, 0.03, Math.PI, { p: [-0.3, -0.04, 0], r: [0, 0, Math.PI / 2] }); tor(0.1, 0.03, Math.PI, { p: [0.18, -0.04, 0], r: [0, 0, -Math.PI / 2] });
     for (const x of [-0.13, -0.02, 0.09]) { rod([x, -0.14, 0], [x, 0.2, 0], 0.035); ball(0.042, { p: [x, 0.23, 0], s: [1, 0.6, 1], lit: 0.8 }); }
     tor(0.055, 0.02, 6.283, { p: [-0.53, 0.06, 0], r: [0, Math.PI / 2, 0] }); }
-  out.push(finish('trumpet', true));
+  out.push(finish('trumpet', true, 2));
 
   // 7 kite: diamond, cross spars, a tail of bows
   prof([[0, 0.55], [0.3, 0.22], [0, -0.22], [-0.3, 0.22]], 0.04);
   prof([[0, 0.55], [0.3, 0.22], [0, 0.22]], 0.052, { lit: 0.45 }); prof([[0, -0.22], [-0.3, 0.22], [0, 0.22]], 0.052, { lit: 0.45 });
   rod([0, -0.22, 0], [0.1, -0.38, 0], 0.012); rod([0.1, -0.38, 0], [-0.04, -0.54, 0], 0.012); rod([-0.04, -0.54, 0], [0.08, -0.68, 0], 0.012);
   for (const [x, y, a] of [[0.1, -0.38, 0.5], [-0.04, -0.54, -0.5], [0.08, -0.68, 0.4]]) { prof([[0, 0], [-0.1, 0.055], [-0.1, -0.055]], 0.03, { p: [x, y, 0], r: [0, 0, a], lit: 0.7 }); prof([[0, 0], [0.1, -0.055], [0.1, 0.055]], 0.03, { p: [x, y, 0], r: [0, 0, a], lit: 0.7 }); }
-  out.push(finish('kite', true));
+  out.push(finish('kite', true, 3));
 
   // 8 teacup on a saucer, big open handle, a curl of steam
   { const cup = [[0.01, -0.24], [0.2, -0.23], [0.3, -0.1], [0.36, 0.2], [0.33, 0.2], [0.27, -0.07], [0.02, -0.17]].map(([r, y]) => new THREE.Vector2(r, y));
@@ -125,7 +146,7 @@ export function buildProps(THREE, lod = 0) {
     tor(0.14, 0.038, 4.4, { p: [0.37, 0.03, 0], r: [0, 0, -2.2] });
     cyl(0.52, 0.34, 0.07, { p: [0, -0.28, 0] });
     tor(0.09, 0.016, 3.3, { p: [0.0, 0.34, 0], r: [0, 0, -1.5], lit: 0.5 }); tor(0.09, 0.016, 3.3, { p: [0.0, 0.5, 0], r: [0, 0, 1.6], lit: 0.5 }); }
-  out.push(finish('teacup', false));
+  out.push(finish('teacup', false, 7));
 
   // 9 rocking horse: curved rocker, legs, body, proud neck and head, tail
   tor(0.62, 0.035, 1.9, { p: [0, 0.24, 0], r: [0, 0, -Math.PI / 2 - 0.95] });
@@ -135,7 +156,7 @@ export function buildProps(THREE, lod = 0) {
   prof([[0.22, 0.42], [0.25, 0.57], [0.33, 0.45]], 0.1);
   prof([[0.1, 0.1], [0.14, 0.3], [0.1, 0.32], [0.19, 0.45], [0.25, 0.44], [0.17, 0.12]], 0.07, { lit: 0.6 });
   tor(0.2, 0.04, 2.0, { p: [-0.27, -0.09, 0], r: [0, 0, 1.0], lit: 0.45 });
-  out.push(finish('horse', false));
+  out.push(finish('horse', false, 6));
 
   // 10 globe: ball with lit lands, a tilted half ring, a foot
   ball(0.3, { p: [0, 0.1, 0] });
@@ -143,19 +164,19 @@ export function buildProps(THREE, lod = 0) {
     ball(s, { p: [x, y, z], s: [1.15, 0.85, 0.35], lit: 0.6 });
   tor(0.37, 0.028, 3.9, { p: [0, 0.1, 0], r: [0, 0, -Math.PI / 2 - 0.45] });
   rod([-0.13, 0.46, 0], [0.13, -0.26, 0], 0.014); rod([0, -0.27, 0], [0, -0.45, 0], 0.035); cyl(0.09, 0.25, 0.09, { p: [0, -0.48, 0] });
-  out.push(finish('globe', false));
+  out.push(finish('globe', false, 3));
 
   // 11 ladder
   for (const s of [-1, 1]) rod([s * 0.2, -0.55, 0], [s * 0.14, 0.55, 0], 0.035);
   for (const y of [-0.42, -0.21, 0, 0.21, 0.42]) rod([-0.19 + 0.05 * (y + 0.42), y, 0], [0.19 - 0.05 * (y + 0.42), y, 0], 0.028);
-  out.push(finish('ladder', true));
+  out.push(finish('ladder', true, 6));
 
   // 12 boot, side on: cuff, heel, round toe, laces
   prof([[-0.3, 0.42], [0.05, 0.42], [0.04, 0.0], [0.14, -0.1], [0.35, -0.14], [0.43, -0.24], [0.42, -0.36], [-0.32, -0.36]], 0.26);
   prof([[-0.33, -0.36], [0.44, -0.36], [0.44, -0.44], [0.0, -0.44], [-0.03, -0.39], [-0.14, -0.39], [-0.16, -0.47], [-0.33, -0.47]], 0.3, { lit: 0.4 });
   tor(0.175, 0.045, 6.283, { p: [-0.125, 0.43, 0], r: [Math.PI / 2, 0, 0], s: [1, 0.75, 1], lit: 0.5 });
   for (const y of [0.3, 0.17, 0.04]) { rod([-0.09, y, 0.15], [0.05, y - 0.07, 0.15], 0.016, { lit: 0.8 }); rod([-0.09, y - 0.07, 0.15], [0.05, y, 0.15], 0.016, { lit: 0.8 }); }
-  out.push(finish('boot', false));
+  out.push(finish('boot', false, 8));
 
   return out;
 }
