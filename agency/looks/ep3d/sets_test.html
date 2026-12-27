@@ -1,0 +1,95 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>sets test</title>
+<style>html,body{margin:0;padding:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.181.2/build/three.module.js"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { buildCab, buildTug, buildHouse, buildTown, buildProps } from './sets.js';
+import { buildLead, buildSuit, buildKid, makeCastEnv } from './cast.js';
+import { makePost } from '../look3d/post.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(1); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; document.body.appendChild(renderer.domElement);
+const env = makeCastEnv(THREE), col = (h) => new THREE.Color(h);
+const BANNER = ['HOORAY FOR', 'EVERYONE'];   // placeholder words; the film passes its own
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+
+const sky = () => new THREE.Mesh(new THREE.SphereGeometry(300, 32, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
+  vertexShader: 'varying vec3 p; void main(){ p = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader: `varying vec3 p; float h(vec3 q){ return fract(sin(dot(q,vec3(12.9898,78.233,37.719)))*43758.5453); }
+    void main(){ vec3 d = normalize(p); vec3 c = mix(vec3(0.020,0.020,0.058), vec3(0.006,0.010,0.034), smoothstep(0.0,0.8,d.y));
+      c = mix(c, vec3(0.075,0.012,0.032), smoothstep(-0.1,-0.95,d.y)); vec3 q = floor(d*520.0); c += vec3(0.5,0.55,0.75)*step(0.9993,h(q))*h(q+1.0)*smoothstep(-0.2,0.2,d.y); gl_FragColor = vec4(c,1.0); }` }));
+
+function stage(job) {
+  const scene = new THREE.Scene(); scene.add(sky());
+  const S = job.scene, anchorAt = (o) => o.getWorldPosition(new THREE.Vector3());
+  let candle = null, lamp = null, keyAt = new THREE.Vector3(0, 0.6, 0), span = 3.2;
+  const add = (part, at) => { if (at) part.group.position.copy(at.isVector3 ? at : new THREE.Vector3(...at)); scene.add(part.group); return part; };
+  if (S === 'cab' || S === 'tug') {
+    const v = add((S === 'cab' ? buildCab : buildTug)(THREE, { env })); v.set(job.pose ?? {}); scene.updateMatrixWorld(true);
+    const props = buildProps(THREE, { env, banner: BANNER }); scene.add(props.group); for (const k of ['buckle', 'harpoon', 'line']) props[k].group.visible = false;
+    props.cake.group.position.copy(anchorAt(v.anchors.cakeSpot)); props.safe.group.position.copy(anchorAt(v.anchors.safe)); props.safe.group.rotation.y = 0.25;
+    props.banner.group.position.copy(anchorAt(v.anchors.bannerHook));
+    const lead = add(buildLead(THREE, { env }), anchorAt(v.anchors.seatLead)), suit = add(buildSuit(THREE, { env }), anchorAt(v.anchors.seatSuit));
+    lead.set({ eyes: [{ az: -0.28, lid: 0.9 }, { az: 0.8, lid: 0.9 }], hat: { on: true, tip: 0.2 }, hands: [new THREE.Vector3(-0.46, 0.12, 0.24), new THREE.Vector3(0.74, 0.55, 0.3)] });
+    suit.set({ awake: 0, hat: { on: true, tip: -0.26 } });
+    candle = anchorAt(props.cake.anchors.flame); lamp = anchorAt(v.anchors.suitLamp);
+  }
+  if (S === 'cab' || S === 'tug' || S === 'town') {
+    if (job.town !== 0) { const t = add(buildTown(THREE, { env, count: job.town ?? 160, ...(job.townOpts ?? {}) })); t.set({ t: 2.3, swing: job.swing ?? 0.05 }); if (job.townAt) t.group.position.set(...job.townAt); }
+  }
+  if (S === 'house') {
+    const h = add(buildHouse(THREE, { env, variant: job.variant ?? 0 })); h.set({ glass: true }); scene.updateMatrixWorld(true);
+    const kid = add(buildKid(THREE, { env }), anchorAt(h.anchors.window)); kid.group.scale.setScalar(2.6); kid.set({ eyes: [{ scale: 1.35 }, { scale: 1.35 }], pot: { tip: -0.08 } });
+    keyAt.set(0, 0.3, 0); span = 2.8;
+  }
+  if (S === 'props') {
+    const p = buildProps(THREE, { env, banner: BANNER }); scene.add(p.group);
+    p.banner.group.position.set(0, 1.45, 0);
+    p.safe.group.position.set(-0.62, 0.55, 0); p.safe.group.rotation.y = 0.35; p.safe.set({ door: 0.55, coins: 1 });
+    p.cake.group.position.set(0.12, 0.45, 0.25); p.cake.group.scale.setScalar(1.5);
+    p.buckle.group.position.set(0.75, 0.75, 0.2); p.buckle.group.scale.setScalar(1.5); p.buckle.set({ open: 0.35 });
+    p.harpoon.group.position.set(0.9, 0.12, 0.3); p.harpoon.group.rotation.y = Math.PI / 2 - 0.25;
+    p.line.set({ from: [0.25, 0.1, 0.3], to: [-0.75, 0.05, 0.35], sag: -0.02, loop: 0.14 });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(8, 8).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: col('#4a4058'), roughness: 0.75 })); floor.position.y = -0.02; floor.receiveShadow = true; scene.add(floor);
+    candle = p.cake.anchors.flame.getWorldPosition(new THREE.Vector3()); scene.updateMatrixWorld(true); p.cake.anchors.flame.getWorldPosition(candle);
+    keyAt.set(0, 0.5, 0); span = 2.2;
+  }
+  const key = new THREE.DirectionalLight(col('#FFE2C0'), S === 'town' ? 1.5 : 2.0); key.castShadow = S !== 'town'; key.shadow.mapSize.set(2048, 2048);
+  Object.assign(key.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 1, far: 30 }); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.015; key.shadow.radius = 2;
+  key.target.position.copy(keyAt);
+  const fill = new THREE.DirectionalLight(col('#8FA8FF'), 0.9); fill.position.set(4, 2, 1.6);
+  const rose = new THREE.DirectionalLight(col('#FF5C7A'), 1.25); rose.position.set(-0.6, -3, 1.2);
+  const rim = new THREE.DirectionalLight(col('#9FC0FF'), 1.7); rim.position.set(2.6, 2.6, -3.5);
+  scene.add(key, key.target, fill, rose, rim, new THREE.HemisphereLight(col('#5A6190'), col('#5C2A38'), 0.8));
+  if (candle) { const c = new THREE.PointLight(col('#FFD9B0'), 0.9, 4, 1.8); c.position.copy(candle); c.position.y += 0.06; scene.add(c); }
+  if (lamp) { const c = new THREE.PointLight(col('#FFE9DC'), 0.9, 2.6, 1.8); c.position.copy(lamp); scene.add(c); }
+  return { scene, key };
+}
+
+let last = null;
+window.__still = (job) => {
+  const t0 = performance.now(), { w, h } = job, n = job.samples ?? 12;
+  renderer.setSize(w, h);
+  const { scene, key } = stage(job), post = makePost(renderer, w, h);
+  const look = new THREE.Vector3(...job.look), camera = new THREE.PerspectiveCamera(2 * Math.atan(18 / job.mm) * 180 / Math.PI, w / h, 0.1, 700);
+  camera.position.set(...job.pos); camera.lookAt(look);
+  const tBuild = performance.now();
+  post.clear();
+  for (let i = 0; i < n; i++) {
+    camera.setViewOffset(w, h, halton(i + 1, 2) - 0.5, -1 + halton(i + 1, 3) - 0.5, w + 1, h + 1);
+    const a = i * 2.399963, r = Math.sqrt((i + 0.5) / n) * 0.3;
+    key.position.set(-3 + Math.cos(a) * r, 4.2 + Math.sin(a) * r, 4.0).add(key.target.position);
+    renderer.setRenderTarget(post.sample); renderer.render(scene, camera); post.add(1 / n);
+  }
+  post.finish({ bloom: true });
+  const url = renderer.domElement.toDataURL('image/png'); last = url;
+  const info = { build: Math.round(tBuild - t0), render: Math.round(performance.now() - tBuild), calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
+  scene.traverse((o) => { o.geometry?.dispose(); });
+  return info;
+};
+window.__png = () => last.slice(22);
+window.__shrink = async (w, h) => { const im = new Image(); im.src = last; await im.decode(); const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, w, h);
+  const d = document.createElement('canvas'); d.width = w * 5; d.height = h; const x = d.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, d.width, h); x.drawImage(c, 0, 0); x.imageSmoothingEnabled = false; x.drawImage(c, w, 0, w * 4, h); return d.toDataURL('image/png').slice(22); };
+window.__ready = true;
+</script></body></html>

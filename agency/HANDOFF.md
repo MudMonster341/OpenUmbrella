@@ -239,3 +239,27 @@ Then: the kitchen set in 3D and episode 1 rebuilt in the new look; the Animator 
 - **Next, after the user's yes:** the kitchen set in 3D and episode 1 rebuilt (ADR 0020), in a new session; then the Animator stage. Reuse `char.js`, `set.js`, `scene.js`, `post.js`. Budget render time per shot.
 - To fix in the shared set first: the bottom fifth of the frame, the shadow edge on the lead's face, the plant's arcs, the split steam.
 - For Production grade: the blind A/B harness (build item 9) and depth/ID telemetry (item 5).
+
+## Where it stands, 2026-12-27 (evening, after the user's review): start here
+
+The user approved the 3D style and rejected the kitchen story. **Do not build the kitchen set or episode 1.** The product is now
+a space fiction series ([ADR 0021](../decisions/0021-space-series-replaces-the-kitchen-series.md)). Order: research, black hole
+test shot (`agency/looks/space3d/`), competing pitches, an independent judge, **the user picks**, then script and build.
+
+## 2026-12-27, night: usage limit reached. START HERE
+User's notes today (all logged in tools/autoreview/FEEDBACK.md): soundtrack A is noisy, not clear or sharp; voices wanted (personalities, emotion, pacing, stops), matched
+to the picture; the toy ring looks far worse than the first black hole; define targets with numbers before building; cut no corners; keep committing.
+Private folder: agency/workspace/space_series/. Binding: ep1/SCRIPT.md (v2, 47.0 s), ep1/CRITIC_r2.md, ep1/cast/CRITIC_r1.md, ep1/wreath/TARGET.md.
+Agents were still running when the limit hit; their work may be partial. Check the files, look at the frames, and trust nothing unverified:
+- hole rebuilt on the ray-traced shader: agency/looks/ep3d/hole.js. It should stop after step 3 of the message (far view with toy grain) for director's notes
+- characters round 2 + agency/looks/ep3d/acting.js: ten faults in cast/CRITIC_r1.md
+- rough film: agency/looks/ep3d/animatic.*, film.js, ep1/animatic/shots.js. Show it to the user BEFORE any long render
+- sets (sets.js), physics and contact effects (physics.js)
+- sound A2: ep1/sound_a2/, ep1/ep1_sound_A2.m4a, ep1/ep1_effects_demo.m4a. Sound B: ep1/sound_b/, ep1/ep1_sound_B.m4a. Neither is judged by ear
+- voice script: ep1/VOICE.md. Voice research: craft/reports 30-33. Any voice model needs the user's approval first
+- target sheets: ep1/targets/ CONCEPTS, SHOTS, ASSETS. Season judge: result only in its report; plans in season/
+Sound playbook done: market_research_and_intelligence/craft/playbooks/SOUND.md (draft; read CORRECTIONS_SOUND.md too). Its main advice: 5-7 hero sounds, not 62 hits;
+one recorded layer per synthetic hero (downloads need approval).
+Open user decisions: listen to A2 and B; voice route; auto-review check A2 (loudness range up to 5 LU) would fail a dynamic film like ep 1 (11.1), so ask before changing it;
+new gates (flash, colour range, lock list, viewer test); season plan.
+Code last published before today's evening commits: run tools/publish/publish_code.py after checking the builders' files.

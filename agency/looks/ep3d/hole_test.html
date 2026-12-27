@@ -1,0 +1,173 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>hole test</title>
+<style>html,body{margin:0;padding:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.181.2/build/three.module.js"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { makeHole, noiseVolume, toyAtlas } from './hole.js';
+/* post copied from ../space3d/post.js */
+// Linear accumulation buffer -> wide bloom (+ faint horizontal streak) -> filmic shoulder -> grade -> dither.
+
+const VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy,0.0,1.0); }`;
+const mat = (fs, uniforms, extra = {}) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms, depthTest: false, depthWrite: false, ...extra });
+
+function makePost(renderer, w, h) {
+  const rt = (ww, hh, o = {}) => new THREE.WebGLRenderTarget(ww, hh, { type: THREE.HalfFloatType, depthBuffer: false, ...o });
+  const sample = rt(w, h, { depthBuffer: true });
+  const accum = rt(w, h, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const clean = rt(w, h);
+  const mips = []; for (let i = 0, ww = w, hh = h; i < 7; i++) { ww = Math.max(1, ww >> 1); hh = Math.max(1, hh >> 1); mips.push({ d: rt(ww, hh), u: rt(ww, hh) }); }
+  const sw = Math.max(1, w >> 2), sh = Math.max(1, h >> 2), streakA = rt(sw, sh), streakB = rt(sw, sh);
+  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), scene = new THREE.Scene(); quad.frustumCulled = false; scene.add(quad);
+  const run = (m, target) => { quad.material = m; renderer.setRenderTarget(target); renderer.render(scene, cam); };
+
+  const add = mat(`varying vec2 vUv; uniform sampler2D tex; uniform float weight;
+    void main(){ vec3 c = texture2D(tex,vUv).rgb; if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0); c = max(c, 0.0);
+      c *= min(1.0, 14.0/max(max(c.r, max(c.g, c.b)), 1e-4)); gl_FragColor = vec4(c*weight, weight); }`,
+    { tex: { value: null }, weight: { value: 1 } }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, transparent: true });
+  const copy = mat(`varying vec2 vUv; uniform sampler2D tex; void main(){ vec3 c = texture2D(tex,vUv).rgb; if (any(isnan(c))) c = vec3(0.0); gl_FragColor = vec4(clamp(c,0.0,30.0),1.0); }`, { tex: { value: null } });
+  const bright = mat(`varying vec2 vUv; uniform sampler2D tex; uniform vec2 px;
+    void main(){ vec3 s = vec3(0.0); for(int i=0;i<4;i++){ vec2 o = vec2(float(i/2), float(i - 2*(i/2))) - 0.5;
+        vec3 c = texture2D(tex, vUv + o*px).rgb; float l = max(c.r, max(c.g, c.b)); float k = clamp(l - 0.25, 0.0, 1.0); k = k*k/(k+0.35) + max(l-1.25, 0.0);
+        s += c*k/max(l,1e-3); }
+      gl_FragColor = vec4(min(s*0.25, vec3(7.0)),1.0); }`, { tex: { value: null }, px: { value: new THREE.Vector2(1 / w, 1 / h) } });
+  const down = mat(`varying vec2 vUv; uniform sampler2D tex; uniform vec2 px;
+    void main(){ vec3 s = texture2D(tex,vUv).rgb*4.0;
+      s += texture2D(tex,vUv+px*vec2(-1,-1)).rgb + texture2D(tex,vUv+px*vec2(1,-1)).rgb + texture2D(tex,vUv+px*vec2(-1,1)).rgb + texture2D(tex,vUv+px*vec2(1,1)).rgb;
+      gl_FragColor = vec4(s/8.0,1.0); }`, { tex: { value: null }, px: { value: new THREE.Vector2() } });
+  const up = mat(`varying vec2 vUv; uniform sampler2D tex, low; uniform vec2 px;
+    void main(){ vec3 s = vec3(0.0);
+      for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) s += texture2D(low, vUv+px*vec2(x,y)).rgb * ((x==0?2.0:1.0)*(y==0?2.0:1.0));
+      gl_FragColor = vec4(mix(texture2D(tex,vUv).rgb, s/16.0, 0.62), 1.0); }`, { tex: { value: null }, low: { value: null }, px: { value: new THREE.Vector2() } });
+  const streak = mat(`varying vec2 vUv; uniform sampler2D tex; uniform float step_, thresh;
+    void main(){ vec3 s = vec3(0.0); float t = 0.0;
+      for(int i=-12;i<=12;i++){ float k = exp(-abs(float(i))/5.0); vec3 c = texture2D(tex, vUv + vec2(float(i)*step_, 0.0)).rgb; s += max(c - thresh, 0.0)*k; t += k; }
+      gl_FragColor = vec4(s/t, 1.0); }`, { tex: { value: null }, step_: { value: 0.003 }, thresh: { value: 0 } });
+
+  const final = mat(`precision highp float; varying vec2 vUv; uniform sampler2D tex, bloom, streakT; uniform float bloomK, streakK, frame, exposure; uniform vec2 full, off;
+    float soft(float x){ const float a = 0.50; return x < a ? x : a + (1.0-a)*(1.0-exp(-(x-a)/(1.0-a))); }
+    float hash(vec2 p){ vec3 q = fract(vec3(p.xyx)*0.1031); q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+    void main(){
+      vec3 c = texture2D(tex,vUv).rgb;
+      c += texture2D(bloom,vUv).rgb*bloomK;
+      c += texture2D(streakT,vUv).rgb*vec3(0.55,0.68,1.0)*streakK;
+      c *= exposure;
+      // shoulder: partly on the peak channel (keeps the hue of the gas), partly per channel (lets the hottest core go to cream)
+      float pk = max(c.r, max(c.g, c.b));
+      vec3 hp = c * (soft(pk)/max(pk,1e-5));
+      vec3 pc = vec3(soft(c.r), soft(c.g), soft(c.b));
+      c = mix(hp, pc, 0.55);
+      // grade: cold shadows, warm light, lens vignette
+      float l = dot(c, vec3(0.2126,0.7152,0.0722));
+      c = mix(vec3(l), c, 1.07);
+      c += vec3(0.0000,0.0008,0.0028) * (1.0 - smoothstep(0.0,0.25,l));
+      vec2 uvf = (vUv*vec2(textureSize(tex,0)) + off)/full;
+      vec2 v = (uvf - 0.5)*vec2(0.95,1.0);
+      c *= 1.0 - 0.38*smoothstep(0.28,0.72,length(v));
+      c = clamp(c,0.0,1.0);
+      vec3 s = mix(c*12.92, 1.055*pow(c,vec3(1.0/2.4))-0.055, step(0.0031308,c));
+      s = mix(s, s*s*(3.0-2.0*s), 0.20);
+      s = vec3(0.0060,0.0070,0.0100) + s*vec3(0.930,0.922,0.905);      // lifted, slightly cold toe; soft ceiling
+      vec2 n = gl_FragCoord.xy + off + vec2(frame*17.0, frame*29.0);
+      s += (hash(n) + hash(n+71.7) - 1.0)*1.1/255.0;
+      gl_FragColor = vec4(s,1.0); }`,
+    { tex: { value: null }, bloom: { value: null }, streakT: { value: null }, bloomK: { value: 0.3 }, streakK: { value: 0.1 }, frame: { value: 0 }, exposure: { value: 1.0 }, full: { value: new THREE.Vector2(w, h) }, off: { value: new THREE.Vector2() } });
+
+  return {
+    sample, final,
+    clear() { renderer.setRenderTarget(accum); renderer.setClearColor(0x000000, 0); renderer.clear(); },
+    add(weight) { add.uniforms.tex.value = sample.texture; add.uniforms.weight.value = weight; const a = renderer.autoClear; renderer.autoClear = false; run(add, accum); renderer.autoClear = a; },
+    finish(opt) {
+      copy.uniforms.tex.value = accum.texture; run(copy, clean);
+      bright.uniforms.tex.value = clean.texture; run(bright, mips[0].d);
+      for (let i = 1; i < mips.length; i++) { down.uniforms.tex.value = mips[i - 1].d.texture; down.uniforms.px.value.set(1 / mips[i - 1].d.width, 1 / mips[i - 1].d.height); run(down, mips[i].d); }
+      let low = mips[mips.length - 1].d;
+      for (let i = mips.length - 2; i >= 0; i--) { up.uniforms.tex.value = mips[i].d.texture; up.uniforms.low.value = low.texture; up.uniforms.px.value.set(1 / low.width, 1 / low.height); run(up, mips[i].u); low = mips[i].u; }
+      streak.uniforms.tex.value = mips[1].d.texture; streak.uniforms.step_.value = 1.6 / sw; streak.uniforms.thresh.value = 1.6; run(streak, streakA);
+      streak.uniforms.tex.value = streakA.texture; streak.uniforms.step_.value = 8 / sw; streak.uniforms.thresh.value = 0; run(streak, streakB);
+      final.uniforms.tex.value = clean.texture; final.uniforms.bloom.value = low.texture; final.uniforms.streakT.value = streakB.texture;
+      final.uniforms.bloomK.value = opt.bloom ? 0.42 : 0; final.uniforms.streakK.value = opt.streak ? 0.018 : 0;
+      final.uniforms.frame.value = opt.frame; final.uniforms.exposure.value = opt.exposure;
+      run(final, null);
+    },
+  };
+}
+
+let renderer, post, hole, W, H, fullW, fullH;
+const D2R = Math.PI/180, halton = (i,b) => { let f=1,r=0; while(i>0){ f/=b; r+=f*(i%b); i=Math.floor(i/b);} return r; };
+const tent = (u) => 0.75*(u<0.5 ? Math.sqrt(2*u)-1 : 1-Math.sqrt(2-2*u));
+window.__init = (c) => {
+  fullW = Math.round(1080*c.scale); fullH = Math.round(1920*c.scale); W = c.crop ? c.crop[2] : fullW; H = c.crop ? c.crop[3] : fullH;
+  renderer = new THREE.WebGLRenderer({ antialias:false, preserveDrawingBuffer:true, powerPreference:'high-performance' });
+  renderer.setPixelRatio(1); renderer.setSize(W,H); document.body.appendChild(renderer.domElement);
+  const vol = noiseVolume(THREE); renderer.initTexture(vol.tex);
+  hole = makeHole(THREE, vol.tex, toyAtlas(THREE, renderer)); post = makePost(renderer, W, H);
+  hole.u.fullRes.value.set(fullW, fullH); post.final.uniforms.full.value.set(fullW, fullH);
+  if (c.crop) { hole.u.cropOff.value.set(c.crop[0], fullH-c.crop[1]-c.crop[3]); post.final.uniforms.off.value.copy(hole.u.cropOff.value); }
+  const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  return gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+};
+/* dist in rs, el and roll in degrees, centre in NDC */
+export const FAR = { dist: 25.5, el: 7, az: 0, roll: -13, centre: [0.0, 0.12], vfov: 44, t: 2 };
+function setCam(o){
+  const u = hole.u, el = o.el*D2R, az = o.az*D2R, roll = o.roll*D2R;
+  const pos = new THREE.Vector3(Math.sin(az)*Math.cos(el), Math.sin(el), Math.cos(az)*Math.cos(el)).multiplyScalar(o.dist);
+  const f = pos.clone().negate().normalize();
+  const r0 = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0,1,0)).normalize(), u0 = new THREE.Vector3().crossVectors(r0, f);
+  u.camPos.value.copy(pos); u.camF.value.copy(f);
+  u.camR.value.copy(r0).multiplyScalar(Math.cos(roll)).addScaledVector(u0, Math.sin(roll));
+  u.camU.value.copy(u0).multiplyScalar(Math.cos(roll)).addScaledVector(r0, -Math.sin(roll));
+  const tv = Math.tan(o.vfov*D2R/2); u.centre.value.set(o.centre[0], o.centre[1]); u.tanHalf.value.set(tv*9/16, tv); u.pixAng.value = 2*tv/fullH;
+  // mip level of a thing's silhouette: texels of its 128 px cell per screen pixel at this distance
+  u.lodBase.value = Math.max(0, Math.log2(128*(o.dist*u.pixAng.value)/0.34*1.6));
+}
+function opts(o){
+  const u = hole.u; u.uPal.value = o.pal ?? 0; u.uToys.value = o.toys ?? 0; u.uBeam.value = o.beam ?? 1.0; u.uFall.value = o.fall ?? 2.9; u.uGain.value = o.gain ?? 4.6;
+  u.uDisk.value = o.disk ?? 1; u.uSky.value = o.sky ?? 1; u.uDoppler.value = o.doppler ?? 1;
+  u.voidAng.value = (o.voidAng ?? 0)*D2R; if (o.voidDir) u.voidDir.value.set(...o.voidDir).normalize();
+  else if (o.voidNdc) { setCam(o); u.voidDir.value.copy(u.camF.value).addScaledVector(u.camR.value, (o.voidNdc[0]-o.centre[0])*u.tanHalf.value.x).addScaledVector(u.camU.value, (o.voidNdc[1]-o.centre[1])*u.tanHalf.value.y).normalize(); }
+}
+function accumulate(o, n){
+  post.clear();
+  for (let k=0;k<n;k++){
+    const t = (o.t ?? 2) + ((((k*7+3)%n)+0.5)/n - 0.5)*0.5/30;
+    setCam(o); hole.u.tau.value = 40 + t*4.2;
+    hole.u.jitter.value.set(n===1?0:tent(halton(k+1,2)), n===1?0:tent(halton(k+1,3))); hole.u.seed.value = k*1.618+0.5;
+    hole.draw(renderer, post.sample, 180); post.add(1/n);
+  }
+}
+window.__shot = (o) => {
+  const a = performance.now(); opts(o); accumulate(o, o.samples);
+  post.finish({ bloom: o.bloom !== false, streak: true, frame: o.frame ?? 0, exposure: o.exposure ?? 1.06 });
+  const url = renderer.domElement.toDataURL('image/png').slice(22);
+  // clipped pixels: any channel at the ceiling of the grade
+  const gl = renderer.getContext(), px = new Uint8Array(W*H*4); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,px);
+  let clip = 0; for (let i=0;i<px.length;i+=4) if (px[i] >= 236 && px[i+1] >= 234 && px[i+2] >= 232) clip++; else if (px[i] >= 238 && px[i+1] < 40) clip++;
+  return { url, ms: performance.now()-a, clippedPct: +(100*clip/(W*H)).toFixed(3) };
+};
+
+/* measurements on the linear picture */
+const hf = (h) => { const e=(h>>10)&31, m=h&1023, s=h&0x8000?-1:1; return s*(e===0 ? m*Math.pow(2,-24) : (1+m/1024)*Math.pow(2,e-15)); };
+function lumAt(){ const buf = new Uint16Array(W*H*4); renderer.readRenderTargetPixels(post.sample,0,0,W,H,buf);
+  const L = new Float32Array(W*H); for (let i=0;i<W*H;i++) L[i] = 0.2126*hf(buf[i*4]) + 0.7152*hf(buf[i*4+1]) + 0.0722*hf(buf[i*4+2]); return L; }
+window.__measure = (o) => {
+  const u = hole.u, out = {};
+  const one = (p) => { opts(p); setCam(p); u.tau.value = 48; u.jitter.value.set(0,0); u.seed.value = 0.5; hole.draw(renderer, post.sample, 180); return lumAt(); };
+  // shadow radius: white sky, no disk
+  const s = { ...o, roll: 0, el: 0, centre: [0,0], disk: 0 }; u.uProbe.value = 1; const P = one(s); u.uProbe.value = 0;
+  let dark = 0; for (let i=0;i<W*H;i++) if (P[i] < 0.5) dark++;
+  const tv = Math.tan(o.vfov*D2R/2), rpx = Math.sqrt(dark/Math.PI), tanA = rpx/(H/2)*tv;
+  out.shadowRadius_rs = +(o.dist*tanA/Math.sqrt(1+tanA*tanA)).toFixed(3); out.shadowWidthPct = +(200*rpx/W).toFixed(1);
+  // approaching against receding side: linear light of the disk either side of the hole, stars off
+  const D = one({ ...o, roll: 0, sky: 0, centre: [0,0] }); let l=0, r=0; for (let y=0;y<H;y++) for (let x=0;x<W;x++) (x < W/2 ? (l += D[y*W+x]) : (r += D[y*W+x]));
+  out.sideRatio = +(Math.max(l,r)/Math.min(l,r)).toFixed(2); out.brightSide = l>r ? 'left' : 'right';
+  // radial fall: the disk seen from straight above, no beaming; azimuthal mean on circles of radius r
+  const top = { ...o, el: 89.5, roll: 0, centre: [0,0], sky: 0, doppler: 0, dist: 120, vfov: 2*Math.atan(16.5/120/(9/16))/D2R };
+  const T = one(top), ppu = (W/2)/(120*u.tanHalf.value.x), prof = {};
+  for (const rr of [3.2,3.6,4.5,6,8,10,12,13.5]) { let m=0; for (let j=-3;j<=3;j++) for (let k=0;k<1440;k++){ const a=k/1440*2*Math.PI, q=rr+j*0.1, x=Math.round(W/2+Math.cos(a)*q*ppu), y=Math.round(H/2+Math.sin(a)*q*ppu); m+=T[y*W+x]; } prof[rr]=+(m/10080).toFixed(4); }
+  const peak = Math.max(...Object.values(prof));
+  out.profile = prof; out.stopsPeakToR12 = +Math.log2(peak/Math.max(prof[12],1e-6)).toFixed(2); out.stopsPeakToR13_5 = +Math.log2(peak/Math.max(prof[13.5],1e-6)).toFixed(2);
+  return out;
+};
+window.FAR = FAR; window.__ready = true;
+</script></body></html>

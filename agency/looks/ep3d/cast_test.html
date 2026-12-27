@@ -1,0 +1,146 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>cast test</title>
+<style>html,body{margin:0;padding:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.181.2/build/three.module.js"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { buildLead, buildSuit, buildKid, makeCastEnv } from './cast.js';
+import { act, armAcross, patAt, makePuffs, puffAges, BREATH } from './acting.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(1); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+document.body.appendChild(renderer.domElement);
+const env = makeCastEnv(THREE);
+const scene = new THREE.Scene();
+const bg = (() => { const d = new Uint8Array(4 * 256); for (let i = 0; i < 256; i++) { const t = i / 255;
+    d.set([44 - 26 * t, 27 - 14 * t, 48 - 16 * t, 255], i * 4); }
+  const t = new THREE.DataTexture(d, 1, 256); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })();
+
+const col = (h) => new THREE.Color(h);
+const key = new THREE.DirectionalLight(col('#FFE6C4'), 2.7); key.castShadow = true; key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -1.8, right: 1.8, top: 1.8, bottom: -1.8, near: 1, far: 14 }); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.012; key.shadow.radius = 2.5;
+const fill = new THREE.DirectionalLight(col('#8FA8FF'), 0.85); fill.position.set(4, 1.6, 1.6);
+const rose = new THREE.DirectionalLight(col('#FF5C7A'), 1.25); rose.position.set(-0.4, -3, 1.4);
+const rim = new THREE.DirectionalLight(col('#9FC0FF'), 1.4); rim.position.set(2.6, 2.4, -3.5);
+const hemi = new THREE.HemisphereLight(col('#5A6190'), col('#5C2A38'), 0.75);
+scene.add(key, key.target, fill, rose, rim, hemi);
+
+// ground: a soft contact shadow per foot group, plus the key's shadow
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.34, color: 0x05020a })); floor.receiveShadow = true; scene.add(floor);
+const blobMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, vertexShader: 'varying vec2 v; void main(){ v = uv*2.0-1.0; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader: 'varying vec2 v; void main(){ float a = pow(max(0.0, 1.0-length(v)), 1.6); gl_FragColor = vec4(0.012,0.004,0.016, a*0.95); }' });
+const contact = (w, d, x, y, z) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), blobMat); m.scale.set(w, 1, d); m.position.set(x, y + 0.002, z); return m; };
+
+const chars = { lead: buildLead(THREE, { env }), suit: buildSuit(THREE, { env }), kid: buildKid(THREE, { env }) };
+for (const c of Object.values(chars)) scene.add(c.group);
+const puffs = makePuffs(THREE); scene.add(puffs.group);
+// a plain cake for the hug (the real prop is someone else's)
+const cake = new THREE.Group(); scene.add(cake);
+{ const m = (c, r = 0.4) => new THREE.MeshStandardMaterial({ color: col(c), roughness: r, envMap: env, envMapIntensity: 0.25 });
+  const add = (g, mat, y) => { const o = new THREE.Mesh(g, mat); o.position.y = y; o.castShadow = o.receiveShadow = true; cake.add(o); return o; };
+  const round = (r, h) => new THREE.LatheGeometry([[0, -h / 2], [r * 0.9, -h / 2], [r, -h / 2 + r * 0.1], [r, h / 2 - r * 0.14], [r * 0.93, h / 2 - r * 0.03], [r * 0.8, h / 2], [0, h / 2]].map(([x, y]) => new THREE.Vector2(x, y)), 64);
+  add(round(0.19, 0.14), m('#E9D3B8', 0.7), 0); add(round(0.196, 0.05), m('#F3E2D2'), 0.072); add(round(0.015, 0.09), m('#2E8C94'), 0.14);
+  add(new THREE.SphereGeometry(0.022, 16, 12).scale(1, 1.7, 1), new THREE.MeshBasicMaterial({ color: col('#FFC46A') }), 0.215); }
+const shadows = new THREE.Group(); scene.add(shadows);
+const bench = new THREE.Group(); scene.add(bench);
+{ const wood = new THREE.MeshStandardMaterial({ color: col('#6A5560'), roughness: 0.6, envMap: env, envMapIntensity: 0.3 });
+  const slab = (w, h, d, x, y, z) => { const g = new THREE.BoxGeometry(w, h, d, 40, 8, 16), p = g.attributes.position, r = Math.min(h, d) * 0.3, v = new THREE.Vector3(), c = new THREE.Vector3(), n = g.attributes.normal;
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); c.set(Math.max(-w / 2 + r, Math.min(w / 2 - r, v.x)), Math.max(-h / 2 + r, Math.min(h / 2 - r, v.y)), Math.max(-d / 2 + r, Math.min(d / 2 - r, v.z))); v.sub(c).normalize(); n.setXYZ(i, v.x, v.y, v.z); v.multiplyScalar(r).add(c); p.setXYZ(i, v.x, v.y, v.z); }
+    const m = new THREE.Mesh(g, wood); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; bench.add(m); };
+  slab(2.1, 0.12, 0.85, 0, -0.06, -0.02); slab(2.1, 0.34, 0.10, 0, 0.36, -0.52); slab(0.12, 0.45, 0.6, -0.9, -0.33, 0); slab(0.12, 0.45, 0.6, 0.9, -0.33, 0); }
+
+const camera = new THREE.PerspectiveCamera(14, 1, 0.5, 60);
+// ---- accumulation and the look3d grade
+const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), qs = new THREE.Scene(); qs.add(quad);
+const VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy,0.0,1.0); }';
+const addMat = new THREE.ShaderMaterial({ vertexShader: VS, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+  uniforms: { tex: { value: null }, w: { value: 1 } }, fragmentShader: 'varying vec2 vUv; uniform sampler2D tex; uniform float w; void main(){ vec3 c = max(texture2D(tex,vUv).rgb, 0.0); c *= min(1.0, 3.5/max(max(c.r,max(c.g,c.b)),1e-4)); gl_FragColor = vec4(c*w, w); }' });
+const finalMat = new THREE.ShaderMaterial({ vertexShader: VS, depthTest: false, depthWrite: false, uniforms: { tex: { value: null } }, fragmentShader: `varying vec2 vUv; uniform sampler2D tex;
+  vec3 rolloff(vec3 x){ const float a = 0.55; return mix(x, a + (1.0-a)*(1.0-exp(-(x-a)/(1.0-a))), step(a,x)); }
+  float hash(vec2 p){ vec3 q = fract(vec3(p.xyx)*0.1031); q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+  void main(){ vec3 c = texture2D(tex,vUv).rgb*1.30; float pk = max(c.r, max(c.g, c.b));
+    c = mix(c*(rolloff(vec3(pk)).x/max(pk,1e-4)), rolloff(c), 0.45); c = clamp(c,0.0,1.0);
+    vec3 s = mix(c*12.92, 1.055*pow(c,vec3(1.0/2.4))-0.055, step(0.0031308,c));
+    s = mix(s, s*s*(3.0-2.0*s), 0.20); s = 0.012 + s*0.976; s += (hash(gl_FragCoord.xy)-0.5)/255.0; gl_FragColor = vec4(s,1.0); }` });
+const run = (m, t) => { quad.material = m; renderer.setRenderTarget(t); renderer.render(qs, quadCam); };
+const targets = new Map();
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+function render(w, h, samples) {
+  const k = `${w}x${h}`; if (!targets.has(k)) targets.set(k, { a: new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType }), acc: new THREE.WebGLRenderTarget(w, h, { type: THREE.FloatType, depthBuffer: false }) });
+  const T = targets.get(k); renderer.setSize(w, h);
+  renderer.setRenderTarget(T.acc); renderer.setClearColor(0, 0); renderer.clear();
+  for (let i = 0; i < samples; i++) {
+    camera.setViewOffset(w, h, halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5, w, h);
+    const a = i * 2.399963, r = Math.sqrt((i + 0.5) / samples) * 0.28;
+    key.position.set(-2.4 + Math.cos(a) * r, 3.4 + Math.sin(a) * r, 3.0).add(key.target.position);
+    renderer.setRenderTarget(T.a); renderer.render(scene, camera);
+    addMat.uniforms.tex.value = T.a.texture; addMat.uniforms.w.value = 1 / samples; renderer.autoClear = false; run(addMat, T.acc); renderer.autoClear = true;
+  }
+  camera.clearViewOffset(); finalMat.uniforms.tex.value = T.acc.texture; run(finalMat, null);
+  return renderer.domElement;
+}
+
+// ---- stills
+// job: { actors: {name: {at:[x,y,z], pose}}, look:[x,y,z], span, az, el, w, h, samples, floor, bench, flat }
+window.__still = (job) => {
+  for (const c of Object.values(chars)) c.group.visible = false;
+  shadows.clear(); puffs.group.visible = false; cake.visible = !!job.cake; if (job.cake) cake.position.set(...job.cake);
+  for (const [n, a] of Object.entries(job.actors)) {
+    const c = chars[n]; c.group.visible = true; c.group.position.set(...a.at);
+    const p = a.act ? act(THREE, a.act.t ?? 100, a.act.beats ?? [{ t: -100, pose: 'neutral' }, { t: 0, ...a.act.beat }], { idle: a.act.idle ?? 0, hat: a.act.hat, extra: a.pose, seed: a.act.seed }) : { ...a.pose };
+    if (job.keep) p.keep = job.az ?? 0;
+    c.set(p);
+    const k = n === 'lead' ? 1 : n === 'kid' ? 0.36 : 0.52, yaw = p.yaw ?? 0;
+    if (!job.flat) { shadows.add(contact(1.05 * k, 0.85 * k, a.at[0], a.at[1], a.at[2]));
+      if (n !== 'kid') for (const s of [-1, 1]) shadows.add(contact(0.34 * k, 0.40 * k, a.at[0] + Math.cos(yaw) * s * 0.185 * k + Math.sin(yaw) * 0.06 * k, a.at[1], a.at[2] - Math.sin(yaw) * s * 0.185 * k + Math.cos(yaw) * 0.06 * k)); }
+    if (job.puffs && n === 'lead') { scene.updateMatrixWorld(true); const tip = c.marks.spoutTip.getWorldPosition(new THREE.Vector3());
+      const dir = c.marks.spoutTip.userData.dir.clone().applyQuaternion(c.marks.spoutTip.parent.getWorldQuaternion(new THREE.Quaternion()));
+      puffs.group.visible = true; puffs.set(tip, dir, job.puffs); }
+  }
+  bench.visible = !!job.bench; floor.visible = !job.bench && !job.flat;
+  scene.background = job.flat ? new THREE.Color(1, 1, 1) : bg; scene.overrideMaterial = job.flat ? new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }) : null;
+  const { w, h } = job, aspect = w / h; camera.aspect = aspect;
+  const dist = job.span / 2 / Math.tan(camera.fov * Math.PI / 360), az = job.az ?? 0, el = job.el ?? 0.09, L = new THREE.Vector3(...job.look);
+  camera.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(dist).add(L); camera.lookAt(L); camera.updateProjectionMatrix();
+  key.target.position.set(L.x, 0.6, 0); key.target.updateMatrixWorld();
+  const t0 = performance.now();
+  const el2 = render(w, h, job.flat ? 8 : job.samples ?? 24);
+  const url = el2.toDataURL('image/png');
+  window.__last = url;
+  return performance.now() - t0;
+};
+
+// ---- sheets
+const sheet = document.createElement('canvas'), g = sheet.getContext('2d');
+window.__sheet = (w, h, fill) => { sheet.width = w; sheet.height = h; g.fillStyle = fill ?? '#0d0910'; g.fillRect(0, 0, w, h); };
+window.__paste = async (x, y, label, zoom = 1, dark = false) => {
+  const im = new Image(); im.src = window.__last; await im.decode();
+  g.imageSmoothingEnabled = zoom === 1; g.drawImage(im, x, y, im.width * zoom, im.height * zoom);
+  if (label) { g.font = '600 20px Segoe UI, sans-serif'; g.fillStyle = dark ? '#222' : '#cfc8d8'; g.fillText(label, x + 14, y + 28); }
+};
+window.__png = () => sheet.toDataURL('image/png').slice(22);
+window.__tile = () => window.__last.slice(22);
+window.__gl = () => { const c = renderer.getContext(), d = c.getExtension('WEBGL_debug_renderer_info'); return c.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : c.RENDERER); };
+// the acting clip: one lead, one suit, the beats of the farewell
+const SUIT_AT = [0.80, 0, -0.02], LEAD_AT = [-0.50, 0, 0], rel = [SUIT_AT[0] - LEAD_AT[0], 0, SUIT_AT[2]];
+const A = armAcross(rel);
+const CLIP = [
+  { t: -100, pose: 'neutral' },
+  { t: 0.55, pose: 'notice' },
+  { t: 1.45, pose: 'shock' },
+  { t: 2.15, pose: 'arm', ...A, armSpeed: 1.7 },
+  { t: 2.90, pose: 'arm', ...patAt(rel, 1), armSpeed: 1.6 },
+  { t: 3.12, pose: 'arm', ...patAt(rel, 0), armSpeed: 2.6 },
+  { t: 3.34, pose: 'arm', ...patAt(rel, 0.8), armSpeed: 2.4 },
+  { t: 3.55, pose: 'arm', ...patAt(rel, 0), armSpeed: 2.6 },
+  { t: 3.90, pose: 'tender', ...patAt(rel, 0) },
+  { t: 4.90, pose: 'wink', ...patAt(rel, 0) },
+  { t: 5.45, pose: 'wait', ...patAt(rel, 0) },
+  { t: 6.50, pose: 'sink', ...patAt(rel, 0) },
+];
+window.__clip = (t, w, h, samples) => window.__still({ w, h, samples, look: [0.06, 0.74, 0], span: 2.36, az: 0, el: 0.10, keep: true,
+  puffs: t < 1.4 || t > 3.6 ? puffAges(t, 0.35) : [],
+  actors: { lead: { at: LEAD_AT, act: { t, beats: CLIP, idle: 1, hat: { on: true, tip: 0.22 }, seed: 11 } },
+    suit: { at: SUIT_AT, pose: { awake: 0, yaw: -0.1, hat: { on: true, tip: 0.262 }, squash: 1 - 0.06 * Math.max(0, 1 - Math.abs(t - 3.2) * 5) - 0.05 * Math.max(0, 1 - Math.abs(t - 3.62) * 6) } } } });
+window.__ready = true;
+</script></body></html>

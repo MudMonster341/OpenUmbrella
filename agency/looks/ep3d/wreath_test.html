@@ -1,0 +1,180 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>wreath test</title>
+<style>html,body{margin:0;padding:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.181.2/build/three.module.js"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { buildHole, buildBed } from './wreath.js';
+
+/* post: copied from ../look3d/post.js (accumulation -> bloom -> filmic -> dither) */
+// Linear accumulation buffer -> bloom -> filmic tone map -> grade -> dither.
+
+const VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy,0.0,1.0); }`;
+const mat = (fs, uniforms, extra = {}) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms, depthTest: false, depthWrite: false, ...extra });
+
+function makePost(renderer, w, h) {
+  const rt = (ww, hh, o = {}) => new THREE.WebGLRenderTarget(ww, hh, { type: THREE.HalfFloatType, depthBuffer: false, ...o });
+  const sample = rt(w + 1, h + 1, { depthBuffer: true });   // one spare row and column: see the quad shift in scene.js
+  const accum = rt(w, h, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const clean = rt(w, h);
+  const mips = []; for (let i = 0, ww = w, hh = h; i < 6; i++) { ww = Math.max(1, ww >> 1); hh = Math.max(1, hh >> 1); mips.push({ d: rt(ww, hh), u: rt(ww, hh) }); }
+  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), scene = new THREE.Scene(); scene.add(quad);
+  const run = (m, target) => { quad.material = m; renderer.setRenderTarget(target); renderer.render(scene, cam); };
+
+  const add = mat(`uniform sampler2D tex; uniform float weight; uniform vec2 shift, size;
+    void main(){ vec3 c = texture2D(tex,(gl_FragCoord.xy + shift)/size).rgb; if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0); c = max(c, 0.0); c *= min(1.0, 3.5/max(max(c.r, max(c.g, c.b)), 1e-4));   // highlights clamped per sample, or a few hits turn an edge into stairs
+      gl_FragColor = vec4(c*weight, weight); }`,
+    { tex: { value: null }, weight: { value: 1 }, shift: { value: new THREE.Vector2() }, size: { value: new THREE.Vector2(w + 1, h + 1) } }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, transparent: true });
+  const copy = mat(`varying vec2 vUv; uniform sampler2D tex; void main(){ vec3 c = texture2D(tex,vUv).rgb; if (any(isnan(c))) c = vec3(0.0); gl_FragColor = vec4(clamp(c,0.0,30.0),1.0); }`, { tex: { value: null } });
+  const bright = mat(`varying vec2 vUv; uniform sampler2D tex; uniform vec2 px;
+    void main(){ vec3 s = vec3(0.0); for(int i=0;i<4;i++){ vec2 o = vec2(float(i/2), float(i - 2*(i/2))) - 0.5;
+        vec3 c = texture2D(tex, vUv + o*px).rgb; float l = dot(c, vec3(0.3,0.6,0.1)); s += c*max(0.0, l-1.05)/max(l,1e-3); }
+      gl_FragColor = vec4(min(s*0.25, vec3(8.0)),1.0); }`, { tex: { value: null }, px: { value: new THREE.Vector2(1 / w, 1 / h) } });
+  const down = mat(`varying vec2 vUv; uniform sampler2D tex; uniform vec2 px;
+    void main(){ vec3 s = texture2D(tex,vUv).rgb*4.0;
+      s += texture2D(tex,vUv+px*vec2(-1,-1)).rgb + texture2D(tex,vUv+px*vec2(1,-1)).rgb + texture2D(tex,vUv+px*vec2(-1,1)).rgb + texture2D(tex,vUv+px*vec2(1,1)).rgb;
+      gl_FragColor = vec4(s/8.0,1.0); }`, { tex: { value: null }, px: { value: new THREE.Vector2() } });
+  const up = mat(`varying vec2 vUv; uniform sampler2D tex, low; uniform vec2 px;
+    void main(){ vec3 s = vec3(0.0);
+      for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) s += texture2D(low, vUv+px*vec2(x,y)).rgb * ((x==0?2.0:1.0)*(y==0?2.0:1.0));
+      gl_FragColor = vec4(texture2D(tex,vUv).rgb*0.75 + s/16.0, 1.0); }`, { tex: { value: null }, low: { value: null }, px: { value: new THREE.Vector2() } });
+
+  const final = mat(`precision highp float; varying vec2 vUv; uniform sampler2D tex, bloom; uniform float bloomK;
+    vec3 rolloff(vec3 x){             // filmic: linear toe/mid, soft shoulder that reaches 1 only far out
+      const float a = 0.55; return mix(x, a + (1.0-a)*(1.0-exp(-(x-a)/(1.0-a))), step(a,x)); }
+    float hash(vec2 p){ vec3 q = fract(vec3(p.xyx)*0.1031); q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+    void main(){
+      vec3 c = texture2D(tex,vUv).rgb;
+      c += texture2D(bloom,vUv).rgb*bloomK;
+      // exposure and tone map (hue-preserving on the peak channel, partly per channel for soft highlights)
+      c *= 1.39;
+      float pk = max(c.r, max(c.g, c.b));
+      vec3 huep = c * (rolloff(vec3(pk)).x/max(pk,1e-4));
+      c = mix(huep, rolloff(c), 0.45);
+      // grade: cool shadows, warm light kept, gentle vignette
+      float l = dot(c, vec3(0.2126,0.7152,0.0722));
+      c += vec3(0.0002,0.0003,0.0012) * (1.0 - smoothstep(0.0,0.35,l));
+      float warm = clamp((c.r - c.b)*3.0, 0.0, 1.0);
+      c = mix(vec3(dot(c, vec3(0.2126,0.7152,0.0722))), c, 1.05 + 0.08*warm);
+      vec2 v = (vUv - vec2(0.5,0.52))*vec2(1.15,0.92);
+      c *= 1.0 - 0.34*smoothstep(0.25,0.78,length(v));
+      c = clamp(c,0.0,1.0);
+      vec3 s = mix(c*12.92, 1.055*pow(c,vec3(1.0/2.4))-0.055, step(0.0031308,c));
+      s = mix(s, s*s*(3.0-2.0*s), 0.22);                    // a little contrast
+      s = 0.008 + s*0.98;                                  // lifted toe
+      s += (hash(gl_FragCoord.xy) + hash(gl_FragCoord.xy+71.7) - 1.0)/255.0;
+      gl_FragColor = vec4(s,1.0); }`,
+    { tex: { value: null }, bloom: { value: null }, bloomK: { value: 0.11 } });
+
+  return {
+    sample,
+    clear() { renderer.setRenderTarget(accum); renderer.setClearColor(0x000000, 0); renderer.clear(); },
+    add(weight, ox = 0, oy = 0) { add.uniforms.shift.value.set(ox, oy); add.uniforms.tex.value = sample.texture; add.uniforms.weight.value = weight; renderer.autoClear = false; run(add, accum); renderer.autoClear = true; },
+    finish(opt) {
+      copy.uniforms.tex.value = accum.texture; run(copy, clean);
+      let bloomTex = null;
+      if (opt.bloom) {
+        bright.uniforms.tex.value = clean.texture; run(bright, mips[0].d);
+        for (let i = 1; i < mips.length; i++) { down.uniforms.tex.value = mips[i - 1].d.texture; down.uniforms.px.value.set(1 / mips[i - 1].d.width, 1 / mips[i - 1].d.height); run(down, mips[i].d); }
+        let low = mips[mips.length - 1].d;
+        for (let i = mips.length - 2; i >= 0; i--) { up.uniforms.tex.value = mips[i].d.texture; up.uniforms.low.value = low.texture; up.uniforms.px.value.set(1 / low.width, 1 / low.height); run(up, mips[i].u); low = mips[i].u; }
+        bloomTex = low.texture;
+      }
+      final.uniforms.tex.value = clean.texture; final.uniforms.bloom.value = bloomTex; final.uniforms.bloomK.value = opt.bloom ? 0.14 : 0;
+      run(final, null);
+    },
+  };
+}
+
+const D2R = Math.PI/180;
+const halton = (i,b) => { let f=1,r=0; while(i>0){ f/=b; r+=f*(i%b); i=Math.floor(i/b);} return r; };
+let renderer, post, W, H, hole, bed, scene, bedScene, camera;
+
+function sky(){
+  const m = new THREE.Mesh(new THREE.SphereGeometry(150, 32, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
+    vertexShader: `varying vec3 p; void main(){ p=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec3 p;
+      float h(vec3 q){ return fract(sin(dot(q,vec3(12.9,78.2,37.7)))*43758.5453); }
+      float vn(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
+        return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y), mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y), f.z); }
+      void main(){ vec3 d=normalize(p); float n=vn(d*3.0)*0.6+vn(d*8.0)*0.3+vn(d*21.0)*0.1;
+        vec3 c=mix(vec3(0.0022,0.0018,0.0062), vec3(0.010,0.0045,0.019), smoothstep(0.35,0.8,n));
+        vec3 q=d*90.0, g=floor(q); if(h(g)>0.985){ vec3 o=g+0.25+0.5*vec3(h(g+1.0),h(g+2.0),h(g+3.0)); c+=vec3(0.45,0.5,0.75)*h(g+4.0)*smoothstep(0.22,0.0,length(q-o)); }
+        gl_FragColor=vec4(c,1.0); }` }));
+  m.renderOrder = -1; return m;
+}
+
+window.__init = (c) => {
+  W=c.w; H=c.h;
+  renderer = new THREE.WebGLRenderer({ antialias:false, preserveDrawingBuffer:true, powerPreference:'high-performance' });
+  renderer.setPixelRatio(1); renderer.setSize(W,H); document.body.appendChild(renderer.domElement);
+  post = makePost(renderer,W,H); camera = new THREE.PerspectiveCamera(40, W/H, 0.05, 400);
+  scene = new THREE.Scene(); scene.add(sky()); hole = buildHole(THREE, {}); scene.add(hole.group);
+  bedScene = new THREE.Scene(); bedScene.add(sky()); bed = buildBed(THREE, {}); bedScene.add(bed.group);
+  const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  return gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+};
+
+/* cameras: el = height above the wreath plane, dist, target, vertical fov */
+const cam = (el, dist, fov, tg=[0,0,0], az=0) => ({ pos:[tg[0]+Math.sin(az*D2R)*Math.cos(el*D2R)*dist, tg[1]+Math.sin(el*D2R)*dist, tg[2]+Math.cos(az*D2R)*Math.cos(el*D2R)*dist], tg, fov });
+const CAMS = {
+  far: cam(27, 5.7, 64, [0,-0.35,0.45]), deep: cam(78, 17, 58, [0,0,-0.6]), mid: cam(58, 5.6, 34, [0.35,0,1.2]), close: cam(55, 3.1, 30, [0.9,0,1.45]),
+  low: cam(15, 6.8, 64, [0,0.9,0]),
+  shot7: cam(56, 10, 50, [0,0,0.55]), clip: cam(38, 11.2, 47, [0,0,0.55]),
+  bed12: cam(62, 9.0, 31, [0,-0.2,0]), bed6b: cam(34, 3.9, 54, [0,-0.1,0]),
+};
+function placeCamera(C){ camera.position.set(...C.pos); camera.up.set(0,1,0); camera.fov=C.fov; camera.lookAt(...C.tg); camera.updateProjectionMatrix(); camera.updateMatrixWorld(); }
+
+function gapFor(C, open, angle=0, radius=2.65, size=2.15){
+  placeCamera(C);
+  const c = new THREE.Vector3(Math.sin(angle)*radius, 0.06, Math.cos(angle)*radius);
+  return { angle, open, radius, size, view: camera.position.clone().sub(c).normalize(), up: new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion) };
+}
+
+/* the 6 s reel of poses */
+const ss = (a,b,x) => { const u=Math.min(1,Math.max(0,(x-a)/(b-a))); return u*u*(3-2*u); };
+const env = (t,a,b,c,d) => ss(a,b,t)*(1-ss(c,d,t));
+function clipPose(t){
+  const rate = 4*D2R;
+  const spin = t < 0.15 ? t*rate : 0.15*rate + Math.max(0,t-5.1)*rate;
+  // notice: 25 deg in 0.6 s with a 4 deg overshoot
+  const cock = t < 0.75 ? 29*ss(0.15,0.55,t) - 4*ss(0.55,0.75,t) : 25*(1-ss(0.95,1.25,t));
+  // flick: 8 deg down for 0.4 s, 30 deg up in 0.1 s
+  const dip = (t<1.35 ? 14*ss(0.95,1.3,t) : t<1.45 ? 14-44*((t-1.35)/0.1) : -30*(1-ss(1.55,1.95,t))) * D2R;
+  const droop = 24*D2R*env(t,1.7,2.2,2.45,2.8), sulk = env(t,1.7,2.2,2.45,3.0);
+  const joy = env(t,2.45,2.95,3.3,3.8);
+  const open = env(t,3.4,4.6,5.1,5.55);
+  const P = { t, spin, cock:{ dir:-2.2, amount:cock*D2R }, dip, droop, glow: 1 - 0.4*sulk + 0.6*joy + 0.25*ss(5.1,5.7,t),
+    lift: 20*D2R*env(t,2.45,2.95,3.3,3.8), hop: t>2.5 && t<3.3 ? (t-2.5)/0.8 : 0, crown: ss(5.1,5.9,t),
+    still: t>=4.6 && t<5.1 ? 1 : 0, stillAt: 4.6 };
+  if (P.still === 0) delete P.stillAt;
+  if (open>0) P.gap = gapFor(CAMS.clip, open, 0, 2.4, 1.8);
+  return P;
+}
+
+window.__shot = (o) => {
+  const n = o.samples, isBed = o.cam.startsWith('bed'), C = CAMS[o.cam], fps = 30, t0 = o.t ?? 2;
+  const a = performance.now();
+  post.clear();
+  for (let i=0;i<n;i++){
+    const jit = (((i*7+3)%n)+0.5)/n - 0.5, t = o.clip ? Math.max(0, t0 + jit*0.5/fps) : t0 + jit*0.5/fps;
+    let P;
+    if (o.clip) P = clipPose(t);
+    else { P = Object.assign({ t }, o.pose || {}); if (P.gap) P.gap = gapFor(C, P.gap.open, P.gap.angle||0);
+      if (P.cock) P.cock = P.cock; if (P.stillAt !== undefined) P.stillAt = t0; }
+    (isBed ? bed : hole).set(P);
+    placeCamera(C);
+    if (isBed){ const F = camera.position.distanceTo(new THREE.Vector3(...C.tg)), r = Math.sqrt((i+0.5)/n)*0.025, th=i*2.399963, dx=r*Math.cos(th), dy=r*Math.sin(th);
+      camera.translateX(dx); camera.translateY(dy); camera.updateMatrixWorld();
+      const tn = Math.tan(C.fov*D2R/2);
+      camera.setViewOffset(W,H, halton(i+1,2)-0.5 - dx/(F*tn*2)*H, halton(i+1,3)-0.5 + dy/(F*tn*2)*H, W,H); }
+    else camera.setViewOffset(W,H, (halton(i+1,2)-0.5)*1.3, (halton(i+1,3)-0.5)*1.3, W,H);
+    renderer.setRenderTarget(post.sample); renderer.render(isBed ? bedScene : scene, camera);
+    post.add(1/n);
+  }
+  post.finish({ bloom:true });
+  const url = renderer.domElement.toDataURL('image/png').slice(22);
+  return { url, ms: performance.now()-a };
+};
+window.__ready = true;
+</script></body></html>
