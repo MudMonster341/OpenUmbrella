@@ -8,6 +8,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2); const opt = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
 const OUT = path.resolve(opt('--out', 'out')); fs.mkdirSync(OUT, { recursive: true });
 const cfg = { samples: +opt('--samples', 4), scale: +opt('--scale', 0.5), off: (opt('--off', '') || '').split(',').filter(Boolean), on: (opt('--on', '') || '').split(',').filter(Boolean) };
+const crop = opt('--crop', ''); if (crop) cfg.crop = crop.split(',').map(Number);   // dev: x,y,w,h in 1080x1920 pixels
 const frames = opt('--frames', '0').split(',').flatMap((s) => { const [a, b] = s.split('-').map(Number); return b === undefined ? [a] : Array.from({ length: b - a + 1 }, (_, i) => a + i); });
 const [si, sn] = (opt('--shard', '0/1')).split('/').map(Number);
 const name = (i) => path.join(OUT, `f_${String(i).padStart(4, '0')}.png`);
@@ -35,7 +36,7 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}/index.html`, { waitUntil: 'load' });
   await page.waitForFunction('window.__ready === true', { timeout: 120000 });
   let a = Date.now(); const info = await page.evaluate((c) => window.__init(c), cfg); console.log('init', JSON.stringify(info), ((Date.now() - a) / 1000).toFixed(1) + 's');
-  if (si === 0) fs.writeFileSync(path.join(OUT, 'telemetry.json'), JSON.stringify(await page.evaluate(() => window.__telemetry(150))));
+  if (si === 0 && !cfg.crop) fs.writeFileSync(path.join(OUT, 'telemetry.json'), JSON.stringify(await page.evaluate(() => window.__telemetry(150))));
   const times = {};
   for (const i of todo) {
     a = Date.now(); const b64 = await page.evaluate((k) => window.__frame(k), i); times[i] = Date.now() - a;

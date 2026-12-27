@@ -7,7 +7,7 @@ import { makeSteam } from './steam.js';
 import { makePost } from './post.js';
 import { leadPose, sleeperPose, cameraPose } from './anim.js';
 
-const FPS = 30;
+const FPS = 30, tipNow = new THREE.Vector3();
 const KEY_DIR = new THREE.Vector3(-0.82, 0.53, 0.22).normalize();
 let renderer, scene, camera, post, lead, base, sleeper, set, steam, key, sky, ledLight, clockLight, fog, SAMPLES, cfg, W, H;
 
@@ -17,7 +17,9 @@ function sampleSet(n) {
   const perm = (seed) => { const R = rng(seed), a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const disk = (k, rot) => { const r = Math.sqrt((k + 0.5) / n), a = k * 2.399963 + rot; return [r * Math.cos(a), r * Math.sin(a)]; };
   const pk = perm(101), ps = perm(202), pt = perm(303), pl = perm(404);
-  return [...Array(n).keys()].map((i) => ({ aa: [halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5], key: disk(pk[i], 0.7), sky: ps[i], time: (pt[i] + 0.5) / n - 0.5, lens: disk(pl[i], 2.1) }));
+  // pixel filter: a tent about 1.6 px wide, sampled by warping the Halton points
+  const tent = (u) => 0.8 * (u < 0.5 ? Math.sqrt(2 * u) - 1 : 1 - Math.sqrt(2 - 2 * u));
+  return [...Array(n).keys()].map((i) => ({ aa: [tent(halton(i + 1, 2)), tent(halton(i + 1, 3))], key: disk(pk[i], 0.7), sky: ps[i], time: (pt[i] + 0.5) / n - 0.5, lens: disk(pl[i], 2.1) }));
 }
 
 // cosine-weighted directions around an axis tilted towards the camera
@@ -41,8 +43,9 @@ function makeEnv() {
 }
 
 window.__init = async (c) => {
-  cfg = c; const off = new Set(c.off || []); if (!(c.on || []).includes('caustics')) off.add('caustics');   // faked caustic read as a pale disc: off unless asked for
+  cfg = c; const off = new Set(c.off || []); if (!(c.on || []).includes('caustics')) off.add('caustics'); if (!(c.on || []).includes('glass')) off.add('glass');   // faked caustic read as a pale disc: off unless asked for
   W = Math.round(1080 * c.scale); H = Math.round(1920 * c.scale);
+  const fullW = W, fullH = H; if (c.crop) { W = c.crop[2]; H = c.crop[3]; }
   renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(1); renderer.setSize(W, H); document.body.appendChild(renderer.domElement);
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap;
@@ -68,18 +71,24 @@ window.__init = async (c) => {
   // low warm bounce from the room side, keeps the orange rich
   const bounce = new THREE.DirectionalLight(new THREE.Color(0.85, 0.30, 0.22), 0.14); bounce.position.set(5, 1.5, 6); scene.add(bounce);
 
-  camera = new THREE.PerspectiveCamera(28, W / H, 1, 80);
+  // warm spill from below the counter so the cabinet front reads; its short range stops it below the counter
+  const floorGlow = new THREE.PointLight(new THREE.Color(1.0, 0.50, 0.22), 10.0, 5.2, 2); floorGlow.position.set(0.4, -1.2, 7.3); scene.add(floorGlow);
+  // weak cool bounce just in front of the sleeper, whose flat face is nearly edge-on to the moon
+  const sleepFill = new THREE.PointLight(new THREE.Color(0.55, 0.66, 1.0), 1.1, 2.8, 2); sleepFill.position.set(-2.0, 1.5, 1.2); scene.add(sleepFill);
+  camera = new THREE.PerspectiveCamera(28, fullW / fullH, 1, 80); if (c.crop) camera.setViewOffset(1080, 1920, ...c.crop);
   const tipAt = (t) => { lead.root.pose(leadPose(t)); lead.root.updateMatrixWorld(true); return lead.marks.spoutTip.getWorldPosition(new THREE.Vector3()); };
   steam = makeSteam(tipAt); if (!off.has('steam')) scene.add(steam);
   post = makePost(renderer, W, H); SAMPLES = sampleSet(c.samples);
   return { w: W, h: H, gl: renderer.getContext().getParameter(renderer.getContext().VERSION) };
 };
 
-function pose(t) {
+// tl: time the eyelids are posed at. They are held for the whole shutter, or a closing lid averages into a see-through one.
+function pose(t, tl = t) {
   const P = leadPose(t), S = sleeperPose(t);
+  if (tl !== t) { const L = leadPose(tl); for (const k of ['blink', 'happy', 'squint', 'wide', 'pleased']) P[k] = L[k]; }
   lead.root.pose(P); sleeper.root.pose(S);
   base.root.position.y = -0.008 * Math.max(0, P.jolt);
-  set.mug.rotation.z = 0.022 * P.jolt;
+  set.react(t);
   base.ledMat.emissiveIntensity = 5 * P.led; ledLight.intensity = 0.22 * P.led;
   const C = cameraPose(t), tg = new THREE.Vector3(...C.target);
   camera.position.set(Math.sin(C.yaw) * Math.cos(C.el), Math.sin(C.el), Math.cos(C.yaw) * Math.cos(C.el)).multiplyScalar(C.dist).add(tg);
@@ -92,9 +101,9 @@ window.__frame = (i) => {
   post.clear();
   for (const s of SAMPLES) {
     const t = t0 + (off.has('mblur') ? 0 : s.time * 0.5 / FPS);
-    const { tg } = pose(t);
+    const { tg } = pose(t, t0);
     // depth of field: move the eye on a small lens, keep the focal plane pinned
-    const F = camera.position.distanceTo(new THREE.Vector3(0.12, 1.1, 0.9)), a = off.has('dof') ? 0 : 0.14;
+    const F = camera.position.distanceTo(new THREE.Vector3(0.12, 1.1, 0.9)), a = off.has('dof') ? 0 : 0.125;
     const dx = s.lens[0] * a, dy = s.lens[1] * a;
     camera.position.add(new THREE.Vector3(dx, 0, 0).applyQuaternion(camera.quaternion)).add(new THREE.Vector3(0, dy, 0).applyQuaternion(camera.quaternion));
     camera.updateMatrixWorld();
@@ -106,7 +115,7 @@ window.__frame = (i) => {
     const kd = KEY_DIR.clone().addScaledVector(u, s.key[0] * 0.042).addScaledVector(v, s.key[1] * 0.042).normalize();
     key.position.copy(key.target.position).addScaledVector(kd, 22);
     sky.position.copy(sky.target.position).addScaledVector(off.has('ao') ? new THREE.Vector3(0.1, 0.85, 0.5).normalize() : skyDir(s.sky, n), 20);
-    steam.update(t, camera);
+    lead.root.updateMatrixWorld(true); steam.update(t, camera, lead.marks.spoutTip.getWorldPosition(tipNow));
     renderer.setRenderTarget(post.sample); renderer.render(scene, camera);
     post.add(1 / n);
   }

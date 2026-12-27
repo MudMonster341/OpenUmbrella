@@ -55,8 +55,9 @@ function unitSphere() { const g = new THREE.SphereGeometry(1, 72, 48); g.rotateX
   g.setAttribute('eyeP', new THREE.Float32BufferAttribute(Float32Array.from(g.attributes.position.array), 3)); return g; }
 
 // eyeball: sclera, iris, pupil and catchlights painted in the shader, so nothing z-fights
-function eyeMaterial(uni, env) {
-  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.04, envMap: env, envMapIntensity: 0.6 });
+function eyeMaterial(uni) {
+  // no environment map and no specular lobe: a mirror eye picked up the window on one side, a clock glint on the other, and one dot per shadow sample
+  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, specularIntensity: 0 });
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uni);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 eyeP; varying vec3 vEye;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvEye = eyeP;');
@@ -94,7 +95,7 @@ function lidMaterial(base, uni) {
       { float x2 = vEye.x*vEye.x;
         float up = vEye.y - (lidUp + lidUpC*x2), lo = (lidLo + lidLoC*x2) - vEye.y;
         if (up < 0.0 && lo < 0.0) discard;
-        float lash = max((1.0-smoothstep(0.07,0.11,up))*step(0.0,up), (1.0-smoothstep(0.02,0.05,lo))*step(0.0,lo)*0.55);
+        float lash = max((1.0-smoothstep(0.07,0.11,up))*step(0.0,up), (1.0-smoothstep(0.02,0.05,lo))*step(0.0,lo)*0.35);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045,0.012,0.008), lash); }`);
   };
   m.customProgramCacheKey = () => 'lid';
@@ -109,7 +110,7 @@ export function makeFace(cfg, M) {
       lidUp: { value: 1.2 }, lidUpC: { value: -0.16 }, lidLo: { value: -1.3 }, lidLoC: { value: 0 } };
     const at = (s, depth, sink) => (p) => [side * eyeX + p.x * rx * s, eyeY + p.y * ry * s, p.z * depth - sink];
     if (!sleeper) {
-      const ball = mesh(mapGeometry(unitSphere(), surf, at(1, 0.072, 0.022)), eyeMaterial(uni, M.env ?? null)); ball.userData.noShadow = true; ball.receiveShadow = true; g.add(ball);
+      const ball = mesh(mapGeometry(unitSphere(), surf, at(1, 0.072, 0.022)), eyeMaterial(uni)); ball.userData.noShadow = true; ball.receiveShadow = true; g.add(ball);
       const rim = mesh(mapGeometry(unitSphere(), surf, at(1.045, 0.040, 0.026)), M.ink); rim.userData.noShadow = true; rim.receiveShadow = true; g.add(rim);
     }
     const lidAt = at(sleeper ? 1.0 : 1.13, sleeper ? 0.045 : 0.085, 0.02);
@@ -136,15 +137,15 @@ export function makeFace(cfg, M) {
     const o = mesh(mapGeometry(c, surf, (p) => [side * (eyeX + rx * 1.05) + p.x * rx * 0.95, eyeY - ry * 1.12 + p.y * ry * 0.48, 0.006]), bm); o.userData.noShadow = true; g.add(o); }
 
   g.pose = (P) => {
-    const happy = P.happy ?? 0, closed = sleeper ? 1 : Math.max(P.blink, happy), hp = happy / Math.max(closed, 1e-3);
+    const happy = P.happy ?? 0, closed = sleeper ? 1 : Math.max(P.blink, happy), hp = happy / Math.max(closed, 1e-3), shut = Math.min(1, closed / 0.93);   // nearly shut counts as shut: a hair-thin gap flickers white ticks
     for (const { uni, side } of eyes) {
       uni.gaze.value.set(P.gazeX ?? 0, P.gazeY ?? 0);
       if (sleeper) { uni.lidUp.value = -0.34; uni.lidUpC.value = 0.45; uni.lidLo.value = -0.34 + 0.001; uni.lidLoC.value = 0.45; continue; }
-      const open = 0.68 - 0.20 * (P.squint ?? 0) + 0.40 * (P.wide ?? 0) - 0.06 * (P.pleased ?? 0);
+      const open = 0.68 - 0.20 * (P.squint ?? 0) + 0.40 * (P.wide ?? 0) + 0.05 * (P.pleased ?? 0);
       const meet = -0.18 + 0.30 * hp, arc = 0.30 - 0.78 * hp;          // happy eyes close as an upward arc
-      uni.lidUp.value = open + (meet - open) * closed; uni.lidUpC.value = -0.14 + (0.14 + arc) * closed;
-      const lo = -1.12 + 0.70 * (P.pleased ?? 0) + 0.22 * (P.squint ?? 0);
-      uni.lidLo.value = lo + (meet + 0.002 - lo) * closed; uni.lidLoC.value = -0.50 * (P.pleased ?? 0) * (1 - closed) + arc * closed;
+      uni.lidUp.value = open + (meet - open) * shut; uni.lidUpC.value = -0.14 + (0.14 + arc) * shut;
+      const lo = -1.12 + 0.28 * (P.pleased ?? 0) + 0.22 * (P.squint ?? 0);
+      uni.lidLo.value = lo + (meet + 0.002 - lo) * shut; uni.lidLoC.value = -0.20 * (P.pleased ?? 0) * (1 - shut) + arc * shut;
     }
     const b = P.brow ?? 0, k = b.toFixed(4);
     for (const [o, side] of [[browL, -1], [browR, 1]]) {
@@ -268,8 +269,11 @@ export function makeSleeper(M, sticker) {
   root.add(rbox(0.2, 0.11, 0.24, 0.045, M.steel, -W / 2 - 0.09, 0.98, 0));
   const knob = mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 40).rotateX(Math.PI / 2), M.steel, 0.55, 0.40, D / 2 + 0.02); root.add(knob);
   const face = makeFace({ surf: planeSurface(D / 2 - 0.004), eyeX: 0.36, eyeY: 0.93, rx: 0.17, ry: 0.19, mouthY: 0.58, mouthW: 0.14, browY: 1.20, skin: M.butter, sleeper: true }, M);
-  face.position.x = -0.12; root.add(face);
+  root.add(face);   // centred: an eye over the rounded corner got a dark flat-lid bite out of the lit side
   shadowed(root);
+  // the front is nearly edge-on to the moon: the shadow-map test there is all-or-nothing and drew a hard rectangle across one
+  // lid. Unshadowed, the face falls off smoothly round the corner by its own shading, lids and body alike.
+  root.traverse((m) => { if (m.isMesh) m.receiveShadow = false; });
   root.pose = (P) => { footMatrix(root, -1.72, 0, -0.95, 0.20, P.s, P.lean, 0); face.pose(P); };
   return { root };
 }

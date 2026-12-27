@@ -13,7 +13,7 @@ export function chippedPaint(base) {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 halfSize; varying vec3 vLp, vHalf, vW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLp = position; vHalf = halfSize; vW = (modelMatrix*vec4(position,1.0)).xyz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vLp, vHalf, vW; float chipMask; float chipH;
+      varying vec3 vLp, vHalf, vW; float chipMask;
       float ph(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7)))*43758.5453); }
       float pn(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
         return mix(mix(mix(ph(i),ph(i+vec3(1,0,0)),f.x), mix(ph(i+vec3(0,1,0)),ph(i+vec3(1,1,0)),f.x), f.y),
@@ -21,19 +21,17 @@ export function chippedPaint(base) {
       .replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 d = max(vHalf - abs(vLp), 0.0);
         float edge = d.x + d.y + d.z - min(d.x,min(d.y,d.z)) - max(d.x,max(d.y,d.z));     // middle value = distance to an edge
-        float n = pn(vW*7.0)*0.62 + pn(vW*19.0)*0.26 + pn(vW*47.0)*0.12;
+        float n = pn(vW*3.2)*0.70 + pn(vW*9.0)*0.23 + pn(vW*25.0)*0.07;
         float cx = min(abs(vW.x + 2.78), abs(vW.x + 0.62)), cy = min(abs(vW.y - 1.62), abs(vW.y - 4.55));
-        float corner = 1.0 - smoothstep(0.10, 0.60, length(vec2(cx, cy))), sill = 1.0 - smoothstep(1.55, 1.70, vW.y);
+        float corner = 1.0 - smoothstep(0.15, 0.80, length(vec2(cx, cy))), sill = 1.0 - smoothstep(1.55, 1.70, vW.y);
         float wear = max(corner, sill*0.8);
-        float v = n + wear*(0.07 + 0.15*(1.0 - smoothstep(0.0, 0.07, edge))) - 0.055;
-        chipMask = smoothstep(0.730, 0.750, v); chipH = 1.0 - smoothstep(0.685, 0.745, v);   // paint stands proud of the chip
+        float v = n + wear*(0.30 + 0.12*(1.0 - smoothstep(0.0, 0.07, edge))) - 0.095;
+        float aw = max(fwidth(v), 0.006);
+        chipMask = smoothstep(0.700 - aw, 0.700 + aw, v);
         float grain = pn(vec3(vW.x*60.0, vW.y*6.0, vW.z*60.0));
-        vec3 wood = mix(vec3(0.20,0.095,0.038), vec3(0.42,0.23,0.095), grain);
-        float lip = smoothstep(0.69,0.725,v)*(1.0-chipMask);
-        diffuseColor.rgb = mix(diffuseColor.rgb*(1.0 + 0.45*lip), wood, chipMask); }`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-      { vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx); float det = dot(dpx, r1);
-        vec3 grad = sign(det)*(dFdx(chipH*0.014)*r1 + dFdy(chipH*0.014)*r2); normal = normalize(abs(det)*normal - grad); }`)
+        vec3 wood = mix(vec3(0.24,0.115,0.042), vec3(0.50,0.28,0.11), grain) * (0.55 + 0.45*smoothstep(0.700, 0.735, v));
+        float lip = smoothstep(0.645, 0.690, v)*(1.0-chipMask);   // pale raised paint edge round each chip
+        diffuseColor.rgb = mix(diffuseColor.rgb*(1.0 + 0.55*lip), wood, chipMask); }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.8, chipMask);`);
   };
   m.customProgramCacheKey = () => 'paint';
@@ -97,23 +95,24 @@ export function reliefTile(w, h, seed) {
   for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i);
     const e = Math.min(w / 2 - Math.abs(x), h / 2 - Math.abs(y));           // distance inside the tile
     const bevel = Math.sqrt(clamp01(e / 0.05));
-    let z = -0.025 + 0.068 * bevel + (fbm(x * 3.5 + seed * 3.7, y * 3.5 + seed, 4096, 4096, 3) - 0.5) * 0.018 * bevel;
-    z -= 0.032 * clamp01(1 - Math.hypot(x - cx, y - cy) / chip);              // knocked-off corner
+    let z = -0.008 + 0.046 * bevel + (fbm(x * 3.5 + seed * 3.7, y * 3.5 + seed, 4096, 4096, 3) - 0.5) * 0.010 * bevel;
+    z -= 0.022 * clamp01(1 - Math.hypot(x - cx, y - cy) / chip);              // knocked-off corner
     p.setZ(i, z); uv.setXY(i, x * 0.9, y * 0.9); }
   g.computeVertexNormals(); return g;
 }
 
 // counter front edge: a swept rounded nosing, optionally chipped and uneven
 export function nosing(material, chipped, z0, r, x0 = -5, x1 = 5) {
-  const nx = 700, na = 20, pos = [], uv = [], idx = [];
+  const nx = 700, na = 20, pos = [], uv = [], idx = [], col = [];
   for (let i = 0; i <= nx; i++) { const x = x0 + (x1 - x0) * i / nx;
     for (let j = 0; j <= na; j++) { const a = j / na * Math.PI; let cy = -r + r * Math.cos(a), cz = z0 + r * 0.62 * Math.pow(Math.sin(a), 0.7);
       if (chipped) { const w = Math.sin(a);
-        const wav = (fbm(x * 2.6, j * 0.12, 4096, 4096, 3) - 0.5) * 0.085;
-        const bite = Math.max(0, vnoise(x * 3.1 + 40, j * 0.16) - 0.68) * 0.30 * Math.exp(-Math.pow((a - 0.75) / 0.55, 2));
+        const wav = (fbm(x * 2.6, j * 0.12, 4096, 4096, 3) - 0.5) * 0.045;
+        const bite = Math.max(0, vnoise(x * 3.1 + 40, j * 0.16) - 0.70) * 0.18 * Math.exp(-Math.pow((a - 0.75) / 0.55, 2));
         cz += (wav - bite) * w; cy -= bite * 0.75; }
-      pos.push(x, cy, cz); uv.push(x / 6.4, (z0 + a * r) / 4.6); } }
+      pos.push(x, cy, cz); uv.push(x / 6.4, (z0 + a * r) / 4.6);
+      const worn = 1 + Math.pow(Math.sin(a), 2) * (0.10 + 0.55 * Math.max(0, fbm(x * 1.7 + 9, j * 0.05, 4096, 4096, 3) - 0.45)); col.push(worn, worn * 0.97, worn * 0.93); } }
   for (let i = 0; i < nx; i++) for (let j = 0; j < na; j++) { const a = i * (na + 1) + j, b = a + na + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
   return new THREE.Mesh(g, material);
 }

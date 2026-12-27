@@ -14,7 +14,8 @@ export function makePost(renderer, w, h) {
   const run = (m, target) => { quad.material = m; renderer.setRenderTarget(target); renderer.render(scene, cam); };
 
   const add = mat(`varying vec2 vUv; uniform sampler2D tex; uniform float weight;
-    void main(){ vec3 c = texture2D(tex,vUv).rgb; if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0); gl_FragColor = vec4(clamp(c,0.0,30.0)*weight, weight); }`,
+    void main(){ vec3 c = texture2D(tex,vUv).rgb; if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0); c = max(c, 0.0); c *= min(1.0, 3.5/max(max(c.r, max(c.g, c.b)), 1e-4));   // highlights clamped per sample, or a few hits turn an edge into stairs
+      gl_FragColor = vec4(c*weight, weight); }`,
     { tex: { value: null }, weight: { value: 1 } }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, transparent: true });
   const copy = mat(`varying vec2 vUv; uniform sampler2D tex; void main(){ vec3 c = texture2D(tex,vUv).rgb; if (any(isnan(c))) c = vec3(0.0); gl_FragColor = vec4(clamp(c,0.0,30.0),1.0); }`, { tex: { value: null } });
   const bright = mat(`varying vec2 vUv; uniform sampler2D tex; uniform vec2 px;
@@ -39,11 +40,11 @@ export function makePost(renderer, w, h) {
       c += texture2D(bloom,vUv).rgb*bloomK;
       // moonlight shaft falling from the window
       vec2 p = vec2(vUv.x*res.x/res.y, vUv.y); vec2 o = vec2(moon.x*res.x/res.y, moon.y);
-      vec2 dir = normalize(vec2(0.50,-1.0)); vec2 r = p-o; float along = dot(r,dir), across = dot(r, vec2(-dir.y, dir.x));
-      float wid = 0.075 + along*0.16;
-      float shaft = exp(-pow(across/wid,2.0)*1.6) * smoothstep(-0.08,0.10,along) * (1.0-smoothstep(0.06,0.42,along));
-      shaft *= 0.82 + 0.18*sin(across/wid*5.0 + 1.3);
-      c += vec3(0.030,0.052,0.115)*shaft*shaftK;
+      vec2 dir = normalize(vec2(0.20,-1.0));    // falls past the sleeper to the counter, clear of the lead
+      vec2 r = p-o; float along = dot(r,dir), across = dot(r, vec2(-dir.y, dir.x));
+      float wid = 0.062 + along*0.13;
+      float shaft = exp(-pow(abs(across)/wid,3.0)*1.3) * smoothstep(-0.08,0.10,along) * (1.0-smoothstep(0.22,0.66,along));
+      c += vec3(0.030,0.050,0.100)*shaft*shaftK * (1.0 - 0.6*smoothstep(0.08,0.45,dot(c, vec3(0.3,0.6,0.1))));
       // exposure and tone map (hue-preserving on the peak channel, partly per channel for soft highlights)
       c *= 1.39;
       float pk = max(c.r, max(c.g, c.b));

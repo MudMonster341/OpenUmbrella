@@ -210,10 +210,10 @@ Read `agency/GOALS.md` first (the user's goal: 50k Instagram followers; mileston
 
 **Done and published** (`8c8739a84` on `code-only`): the look test scene as first judged (`cd87331`), `docs/TECHNIQUES_3D.md`, the regression set (`1b944d2`), the motion pack and warn-only M1/I1 checks (`b412803`), the queue test fix (`12f0048`). The hourly status task is off.
 
-**In progress when this was written:** a Sonnet agent fixing `agency/workspace/look3d/review/CRITIC_r1.md` (B1-B5 blockers, F1-F10) in `agency/looks/look3d/`. Its edits are uncommitted until checked. It writes `r2_stills/`, `r2_seq/` (frames 70-79 and 20-23), `preview_r2.mp4` under `agency/workspace/look3d/`. If that session ended early, `git diff agency/looks/look3d` shows how far it got.
+**Round 2 of fixes is in the code** (this commit). The list with its true state is `agency/workspace/look3d/review/CRITIC_r1.md`; frames in `r2_stills/`, `r2_seq/`, `preview_r2.mp4`. Preview r2: M1 0.45, worst 2 s window 0.49, luma 25/205, 0% clipped. Not re-judged by the critic.
 
 **Next, in order:**
-1. Look at `r2_stills` and `r2_seq` enlarged: the lead's eyes match; no eye through the lids at 75 and 78; the pan rim, whisk and hooks have clean edges; the lemon touches; no shadow edge on the sleeper's face. Then commit and publish.
+1. Fix what is left: **B5 (the toaster's front is a flat grey rectangle)**, B4 (dots on the pan rim and thin highlights), L1-L4, F2, F8. Test 16 samples against 32 on frames 72-74 before choosing a sample count (32 costs about 100 s a frame alone, 4 h or more for 150; 16 should about halve it). Then the film-critic on stills and preview, before the long render.
 2. Machine quiet: the cost table (everything on, then each `--off` item, two repeats), then the full 150-frame render into a NEW folder (the renderer skips existing frames). Unmeasured estimate from the builder: 1.3 to 3.5 h; run it in the background, resumable, two shards.
 3. Measure: `python tools/autoreview/gradechecks.py <mp4>` and `motionpack.py <mp4> --out <dir>`; side-by-sides with `research/reels/ref3d-*/f30`.
 4. Film-critic, then fix and re-judge **until it passes** (the user, 2026-12-27; no round limit; bars are never lowered). The user reviews only after it passes. Grade it with `docs/PRODUCTION_GRADE.md`. A low flow number is not a win here: the frame is mostly still.

@@ -91,7 +91,7 @@ export function buildMaterials(noiseOn) {
     mugIn: P({ color: hex('#e9e1cf'), roughness: 0.18, clearcoat: 0.6 }),
     tea: S({ color: hex('#5a2a0c'), roughness: 0.08 }),
     tile: S({ color: hex('#ffffff'), map: mottled, roughness: 0.42, roughnessMap: smudge, normalMap: glazeN, normalScale: new THREE.Vector2(0.12, 0.12) }),
-    grout: S({ color: hex('#515a74'), roughness: 0.95, map: mottled }),
+    grout: S({ color: hex('#465374'), roughness: 0.95, map: mottled }),
     counter: S({ color: hex(N ? '#ffffff' : '#7a4b2b'), map: wood?.map ?? null, roughness: N ? 1.0 : 0.4, roughnessMap: wood?.rough ?? null, normalMap: wood?.normal ?? null, normalScale: new THREE.Vector2(0.7, 0.7) }),
     woodDark: S({ color: hex(N ? '#b79a8a' : '#5e3a24'), map: wood?.map ?? null, roughness: N ? 1.2 : 0.5, roughnessMap: wood?.rough ?? null }),
     paint: S({ color: hex('#2f6170'), map: mottled, roughness: 0.55, roughnessMap: smudge, normalMap: grain, normalScale: new THREE.Vector2(0.2, 0.2) }),
