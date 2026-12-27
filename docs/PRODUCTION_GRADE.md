@@ -52,6 +52,9 @@ nothing later breaks that impression. **Critic** = no instrument exists yet, so 
 | I6 | No aliasing, shimmer or banding | on **lossless** frames, before encode: SSIM of a 1x frame vs 2x supersampled, edges only; temporal std of edge pixels over a 1 s held camera; runs of one value > 24 px inside smooth gradients | ≥ 0.97; ≤ 1.5 levels; 0 runs. On the IG file these are useless: encoder noise fills every histogram gap |
 | I7 | One grade per film | per-shot mean Lab a*, b* vs the film median | ΔE ≤ 6 unless the shot is tagged as a mood change |
 
+**Techniques:** which of the fourteen named 3D techniques a shot should use, and how to tell each one worked, is in
+[TECHNIQUES_3D.md](TECHNIQUES_3D.md) (added at the user's request, 2026-12-27). It is a checklist that warns; it changes no bar.
+
 ### 1.2 Motion (the user's most repeated note: "choppy", 2026-11-14/16/19/22)
 
 | # | Criterion | Measure | Production bar |

@@ -145,9 +145,10 @@ try:
         ids.append(j["chain"]["chain_id"] if st == 201 else None)
         chain_ids.append(ids[-1])
         time.sleep(1.1)       # chain ids have one-second resolution
-    st, j, _r = jreq("POST", "/api/chains", {"mode": "oneoff", "brief": "a queued reel", "queue": True, "at": "2026-12-01T09:00", "priority": 2})
+    soon = iso(86400)[:16]      # tomorrow, sent without seconds or Z
+    st, j, _r = jreq("POST", "/api/chains", {"mode": "oneoff", "brief": "a queued reel", "queue": True, "at": soon, "priority": 2})
     check("queue:true: 201, state queued, no stage, no task, the runner is off, the time is normalised UTC",
-          st == 201 and j["chain"]["state"] == "queued" and j["chain"]["stage"] is None and j["chain"]["scheduled_at"] == "2026-12-01T09:00:00Z"
+          st == 201 and j["chain"]["state"] == "queued" and j["chain"]["stage"] is None and j["chain"]["scheduled_at"] == soon + ":00Z"
           and j["chain"]["priority"] == 2 and j["runner"].startswith("off") and con.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0,
           "%s %s" % (st, j and j["chain"]["state"]))
     chain_ids.append(j["chain"]["chain_id"])
