@@ -1,0 +1,38 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.181.2/build/three.module.js"}}</script></head><body>
+<script type="module">
+/* Look C: hybrid. The same 3D scene rendered at 180x320, quantised to a fixed 24+10-colour palette with ordered (Bayer 4x4)
+   dither, then upscaled 6x with nearest-neighbour. No post-processing pass from three; the palette is shared with look B. */
+import * as THREE from "three";
+import { buildScene } from "./scene3d.js";
+import { PALETTE } from "./palette.js";
+const W = 180, H = 320, S = 6;
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+const { scene, camera, update } = buildScene();
+const low = document.createElement("canvas"); low.width = W; low.height = H; const lctx = low.getContext("2d", { willReadFrequently: true });
+const out = document.createElement("canvas"); out.width = W * S; out.height = H * S; document.body.appendChild(out);
+const octx = out.getContext("2d"); octx.imageSmoothingEnabled = false;
+const EXTRA = [0xb0a088, 0x7d7266, 0xd9c7a2, 0x9aa7c9, 0x6a82b8, 0xd8a074, 0x2e5d8a, 0x5aa9e0, 0xa8805a, 0x8f6b8f];   // 10 more mid-tones so lit surfaces keep their hue (C only)
+const pal = PALETTE.concat(EXTRA).map((h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255]);
+const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const gl = renderer.getContext(), buf = new Uint8Array(4);
+function quantise() {
+  lctx.drawImage(renderer.domElement, 0, 0);
+  const im = lctx.getImageData(0, 0, W, H), d = im.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4, b = (bayer[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 18;
+    const r = d[i] + b, g = d[i + 1] + b, bl = d[i + 2] + b;
+    let best = 0, bd = 1e9;
+    for (let p = 0; p < pal.length; p++) { const c = pal[p], dr = r - c[0], dg = g - c[1], db = bl - c[2], dd = dr * dr * 0.9 + dg * dg * 1.2 + db * db * 0.8; if (dd < bd) { bd = dd; best = p; } }
+    const c = pal[best]; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+  }
+  lctx.putImageData(im, 0, 0);
+  octx.drawImage(low, 0, 0, W * S, H * S);
+}
+window.__look = {
+  canvas: out,
+  renderAt(t) { const t0 = performance.now(); update(t); renderer.render(scene, camera); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf); const g = performance.now() - t0; quantise(); window.__look.lastGl = g; return performance.now() - t0; },
+};
+window.__ready = true;
+</script></body></html>

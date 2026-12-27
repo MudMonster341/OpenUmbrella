@@ -1,0 +1,22 @@
+{
+  "reel": "octopus",
+  "title": "Octopus, three hearts",
+  "dur": 33.0,
+  "bpm": 96,
+  "sources": [
+    "Octopuses have three hearts: two branchial (gill) hearts, one for each gill, that push blood through the gills, and one systemic heart that pushes oxygenated blood to the rest of the body. Standard marine biology references (cephalopod circulatory system).",
+    "The systemic heart stops beating while the octopus swims (jet propulsion), which is widely given as one reason octopuses tire quickly when swimming and prefer to crawl. The reel says 'one reason', not 'the reason'.",
+    "Octopus blood is blue because it carries oxygen with the copper-based protein hemocyanin, not iron-based hemoglobin."
+  ],
+  "heart_period": 0.9,
+  "stop": [23.0, 28.0],
+  "beats": [
+    {"t": 0.0, "caption": "AN OCTOPUS HAS|*3 HEARTS*", "cap_delay": 0.0, "expr": "happy", "mode": "calm", "focus": "", "beating": 3, "veins": false, "sfx": "hook", "note": "hook: three lamps on in frame 1"},
+    {"t": 3.5, "caption": "TWO PUSH BLOOD|THROUGH THE *GILLS*", "cap_delay": 0.3, "expr": "curious", "mode": "calm", "focus": "gill", "beating": 3, "veins": false, "sfx": "step", "note": "escalation 1: the two small hearts"},
+    {"t": 8.5, "caption": "THE THIRD FEEDS|THE *BODY*", "cap_delay": 0.3, "expr": "calm", "mode": "calm", "focus": "body", "beating": 3, "veins": false, "sfx": "step", "note": "escalation 2: the big heart"},
+    {"t": 13.0, "caption": "ITS BLOOD IS *BLUE*|OXYGEN RIDES ON COPPER", "cap_delay": 0.3, "expr": "proud", "mode": "calm", "focus": "", "beating": 3, "veins": true, "sfx": "step", "note": "escalation 3: blue blood, hemocyanin"},
+    {"t": 18.0, "caption": "NOW WATCH THE BIG|HEART WHEN IT *SWIMS*", "cap_delay": 0.3, "expr": "determined", "mode": "calm", "focus": "body", "beating": 3, "veins": true, "sfx": "step", "note": "setup for the payoff"},
+    {"t": 23.0, "caption": "THE BODY HEART|*STOPS*", "cap_delay": 0.0, "expr": "tired", "mode": "swim", "focus": "", "beating": 2, "veins": true, "payoff": true, "sfx": "payoff", "note": "payoff cut at 23 s"},
+    {"t": 28.0, "caption": "ONE REASON IT *CRAWLS*|WOULD YOU RATHER SWIM?", "cap_delay": 0.0, "expr": "hopeful", "mode": "crawl", "focus": "", "beating": 3, "veins": true, "sfx": "ask", "note": "ending question; the body heart starts again once it stops swimming"}
+  ]
+}

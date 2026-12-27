@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.181.2/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.181.2/examples/jsm/"}}</script></head><body>
+<script type="module">
+/* Look A: low-poly three.js scene through three's RenderPixelatedPass (MIT). ?px=6 sets the pixel size in output pixels. */
+import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPixelatedPass } from "three/addons/postprocessing/RenderPixelatedPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { buildScene } from "./scene3d.js";
+const px = +(new URLSearchParams(location.search).get("px") || 6);
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(1080, 1920);
+document.body.appendChild(renderer.domElement);
+const { scene, camera, update } = buildScene();
+const composer = new EffectComposer(renderer); composer.setPixelRatio(1); composer.setSize(1080, 1920);
+composer.addPass(new RenderPixelatedPass(px, scene, camera, { normalEdgeStrength: 0.35, depthEdgeStrength: 0.6 }));
+composer.addPass(new OutputPass());
+const gl = renderer.getContext(), buf = new Uint8Array(4);
+window.__look = {
+  canvas: renderer.domElement,
+  renderAt(t) { const t0 = performance.now(); update(t); composer.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf); return performance.now() - t0; },
+};
+window.__ready = true;
+</script></body></html>

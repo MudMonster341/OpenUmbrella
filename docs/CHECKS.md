@@ -61,6 +61,20 @@ in its source file. A pass means no KNOWN fault is present. It never means the f
 
 **D3** (`story_reel_foundation/lab/check_words_p2.mjs`, 2026-11-19, run by the auto-review for `direction_p2.js`): GOAL T1 for a later part, every 0.02 s: caption + days meter (number, '/ 2,000', chip) + phone bubbles + the two cards + the big number + the end card. Proven on the v3 direction file: it reports the 9 and 8 words the film-critic counted by hand; v5's file passes at 7/7. It counts what the direction file declares, not pixels.
 
+## One-off reels (2026-11-24, ROADMAP A24, agency G2)
+
+A one-off is a loose mp4 plus its beat-sheet JSON (`agency/pixel/beats/<name>.json`): no `films/<slug>`, no plan, no narrator.
+
+- **Review it:** `python tools/autoreview/autoreview.py --one-off <reel>.mp4 --beats <beats>.json` writes `<reel>_autoreview.md` and `.json` next to the mp4 (code: `tools/autoreview/oneoff.py`). Exit 1 on a blocking failure.
+  - **OV** picture: size, frame rate, duration against the sheet's `dur`, black frames, frozen picture.
+  - **OP** motion: no dead 2 s stretch, no dead second. The instrument counts the share of pixels that changed 0.1 s apart (270x480), so a small element on a still page counts as motion; filmcheck M1 and the story-reel P2 average the whole frame and miss it.
+  - **OA** sound: loudness -14 +/- 1 LUFS, true peak, loudness range (warns), no 0.5 s silence (unless `silence_ok`), sound in the first 0.5 s, a faded end (warns), picture and sound the same length.
+  - **OT** text, from the beat sheet: at most 7 words per beat, counting `caption` and `extra_text` (GOAL T1); caption safe areas if a `caption_box` [x, y, w, h] is given.
+  - **OH** hook: something on screen at frame 0, motion in the first second, a digit or a `?` in a caption by 1.2 s.
+- **Proof:** `tools/autoreview/selftest_oneoff.py` (T12-T27, run inside `selftest.py` and guard G4): a clean synthetic reel passes; each planted fault fails exactly its check.
+- **Not seen:** text the film draws that is not in the sheet; a frozen subject under a shimmering background; whether the reel is good.
+- **Package it for posting:** `python tools/ship/ready.py <reel>.mp4 --beats <beats>.json --slug <slug> [--title ...] [--force]` writes `agency/ready/<date>-<slug>/`: the Instagram encode (ship.py's `ig_encode`, checked by `ig_check.py`; refuses on a fail), the one-off review of that file (refuses on a FAIL; `--force` packages it and the checklist says FORCED), `cover.png` and the 1080x1350 grid crop, `caption.txt` and `first_comment.txt` from the sheet's `post` block (no `post` block gives a marked DRAFT and a flag; nothing is invented), and `CHECKLIST.md`. Proof: `python tools/ship/selftest_ready.py` (10 tests). The folder is gitignored and in `tools/publish/private_paths.txt`. Nothing is uploaded; the user watches it with sound and posts by hand.
+
 ## Not automated, said plainly
 
 These stay with the user and the critics:

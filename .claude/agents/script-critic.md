@@ -30,6 +30,11 @@ script caught here costs nothing; caught after rendering it costs half an hour.
 11. Does every `Scene` exist in the style's vocabulary?
 12. Does it repeat anything in the bible's ledger?
 13. The format's own critic checks.
+14. **Hook and text standard (one-off scripts).** Judge the hook against the first-3-seconds checklist in
+    `agency/skills/ootto/virality/SKILL.md` and the angles in `viral-hook-writer/SKILL.md`, the on-screen text against
+    `on-screen-text-writer/SKILL.md` (mute pass), and the ending against `cta-writer/SKILL.md`. Our rules win where they
+    conflict (read `agency/skills/ootto/README.md`): the 7-word limit, no narrator in pixel_mascot, an ending that is a
+    question, no keyword-DM or follow-bait. Name any failure as a numbered item like the others.
 
 ## Output
 

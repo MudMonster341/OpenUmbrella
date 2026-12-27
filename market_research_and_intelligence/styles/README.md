@@ -9,6 +9,8 @@ from** — the same kind of thing flashloop, ReelStyles and the others ship, aut
 | [grid.md](grid.md) | Flat editorial page: type, bars, one signal colour | **Draft, unrendered** |
 | [console.md](console.md) | Dark instrument panel: clocks, readouts, feeds | **Draft, unrendered** |
 | [blocks.md](blocks.md) | Low-poly 3D, box people with drawn faces | **Draft, unrendered** |
+| [pixel_mascot.md](pixel_mascot.md) | One-off pixel-art reel: 360x640 art grid x3, one animal or object with a face, caption plus one readout, code-drawn (agency/pixel/) | **Draft, rendered twice (kettle, octopus), not judged by a person** |
+| [kitchen_night_3dpixel.md](kitchen_night_3dpixel.md) | Series look: low-res three.js 3D shown as 270x480 pixel art x4, a night kitchen where appliances with faces are the cast, one cool key light, hard blue shadows, page-flip and calendar readout (ADR 0019) | **Draft, unrendered** |
 
 > **`blocks` conflicts with a recorded decision.** ADR 0013 §3 chose a UI-driven engine with a
 > small flat-2D cast and recorded the blocky 3D look as out of reach. `blocks.md` is written

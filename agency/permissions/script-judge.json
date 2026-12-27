@@ -1,0 +1,27 @@
+{
+  "_note": "Headless permissions for the script-judge (agency M3). Passed with --settings by agency/core/runner_claude.py. defaultMode dontAsk: anything not allowed here is denied, never prompted. guard.py checks the same write scope a second time (fail-closed). Never bypassPermissions.",
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "WebSearch",
+      "Edit(./agency/workspace/agents/script-judge/**)"
+    ],
+    "deny": [
+      "WebFetch",
+      "Bash",
+      "PowerShell",
+      "NotebookEdit",
+      "Read(./.env)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)",
+      "Edit(./.claude/**)",
+      "Edit(./agency/core/**)",
+      "Edit(./agency/permissions/**)",
+      "Edit(./agency/roster/**)"
+    ]
+  }
+}

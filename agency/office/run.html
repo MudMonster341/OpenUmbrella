@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agency run audit</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top"></header>
+<div class="shell">
+<nav class="sidenav" id="sidenav" aria-label="Agents"></nav>
+<main>
+  <h1>Run audit</h1>
+  <p class="sub" id="sub">Every step of one session: each tool call with its input and output, every subagent and handoff. Click a row to open it.</p>
+  <div class="grid">
+    <section class="panel">
+      <div class="stats" id="stats"></div>
+      <div class="filters" id="filters"></div>
+      <ul class="timeline" id="tl"><li class="empty">Pick a session from the Sessions list.</li></ul>
+    </section>
+    <aside>
+      <section class="panel" id="filter-panel" hidden>
+        <h2>Show agent</h2>
+        <div class="filters side" id="filters-side"></div>
+      </section>
+      <section class="panel">
+        <h2>Sessions</h2>
+        <table class="list" id="sessions"><tbody></tbody></table>
+      </section>
+    </aside>
+  </div>
+</main>
+</div>
+<script src="/static/common.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const session = params.get("session");
+let events = [], filter = null;
+const openIds = new Set();   // rows the reader opened survive live re-renders
+
+function detailText(e) {
+  let d = {};
+  try { d = JSON.parse(e.detail || "{}"); } catch { d = { raw: e.detail }; }
+  const head = [`event   ${e.hook_event}  (${e.kind})`, `when    ${new Date(e.ts * 1000).toLocaleString()}`,
+                `agent   ${e.agent_type ?? "main session"}${e.agent_id ? "  id " + e.agent_id : ""}`];
+  if (e.tool_name) head.push(`tool    ${e.tool_name}${e.tool_use_id ? "  " + e.tool_use_id : ""}`);
+  const body = Object.entries(d).filter(([k]) => k !== "fields")
+    .map(([k, v]) => `\n${k}:\n${typeof v === "string" ? v : JSON.stringify(v, null, 2)}`).join("\n");
+  return head.join("\n") + "\n" + body + (d.fields ? `\n\npayload fields: ${d.fields.join(", ")}` : "");
+}
+
+function render() {
+  const tl = document.querySelector("#tl");
+  const shown = events.filter(e => !filter || (e.agent_type ?? "main") === filter);
+  tl.innerHTML = shown.length ? "" : `<li class="empty">No events.</li>`;
+  for (const e of shown) {
+    const a = A.agentOf(e.agent_type);
+    const li = document.createElement("li");
+    li.id = "e" + e.id;
+    li.className = "k-" + e.kind + (e.agent_type ? " sub" : "");
+    li.style.setProperty("--c", a.color);
+    li.innerHTML = `<div class="row"><span class="t">${A.time(e.ts)}</span>${A.chip(e.agent_type)}<span class="st">${A.esc(e.status || e.kind)}</span></div><pre></pre>`;
+    const pre = li.querySelector("pre");
+    if (openIds.has(e.id)) { li.classList.add("open"); pre.textContent = detailText(e); }
+    li.querySelector(".row").onclick = () => {
+      const open = li.classList.toggle("open");
+      open ? openIds.add(e.id) : openIds.delete(e.id);
+      if (!pre.textContent) pre.textContent = detailText(e);
+    };
+    tl.appendChild(li);
+  }
+  const tools = events.filter(e => e.kind === "toolStart").length;
+  const subs = events.filter(e => e.kind === "subagentStart").length;
+  const fails = events.filter(e => e.kind === "toolFail").length;
+  const span = events.length ? events[events.length - 1].ts - events[0].ts : 0;
+  document.querySelector("#stats").innerHTML = `<div><b>${events.length}</b>events</div><div><b>${tools}</b>tool calls</div>
+    <div><b>${subs}</b>subagents</div><div><b>${fails}</b>failed calls</div><div><b>${Math.round(span / 60)}m</b>span</div>`;
+  // Filters follow the few-top / many-side rule: a handful of agents is a chip row above the timeline; more go to a
+  // panel in the right-hand column.
+  const agents = [...new Set(events.map(e => e.agent_type ?? "main"))];
+  const side = A.placement(agents.length + 1) === "side";
+  const html = [`<button data-a="" class="${filter ? "" : "on"}">all <span class="t">${events.length}</span></button>`]
+    .concat(agents.map(k => `<button data-a="${A.esc(k)}" class="${filter === k ? "on" : ""}">${A.esc(A.agentOf(k === "main" ? null : k).name)} <span class="t">${events.filter(e => (e.agent_type ?? "main") === k).length}</span></button>`)).join("");
+  document.querySelector("#filters").innerHTML = side ? "" : html;
+  document.querySelector("#filters-side").innerHTML = side ? html : "";
+  document.querySelector("#filter-panel").hidden = !side;
+  document.querySelectorAll("#filters button, #filters-side button").forEach(b => b.onclick = () => { filter = b.dataset.a || null; render(); });
+}
+
+(async () => {
+  A.header("Run audit");
+  await A.loadRoster();
+  A.sidebar(null);
+  const ss = await A.get("/api/sessions");
+  document.querySelector("#sessions tbody").innerHTML = ss.map(s => `<tr><td>
+    <a href="/run.html?session=${encodeURIComponent(s.session_id)}" style="${s.session_id === session ? "color:var(--text);font-weight:600" : ""}">${A.esc(s.session_id.slice(0, 8))}</a>
+    <div class="t">${A.esc((s.agents || "main only").replace(/,/g, ", "))}</div></td>
+    <td class="num">${s.tools || 0} tools<div class="t">${A.ago(s.last)}</div></td></tr>`).join("") || `<tr><td class="empty">none yet</td></tr>`;
+  if (!session) { A.live(1e12, () => {}); return; }
+  document.querySelector("#sub").textContent = "Session " + session;
+  events = await A.get("/api/events?limit=2000&session=" + encodeURIComponent(session));
+  if (location.hash) openIds.add(Number(location.hash.slice(2)));
+  render();
+  if (location.hash) document.querySelector(location.hash)?.scrollIntoView({ block: "center" });
+  const last = events.length ? events[events.length - 1].id : 0;
+  A.live(last, e => { if (e.session_id === session) { events.push(e); render(); } });
+})();
+</script>
+</body>
+</html>

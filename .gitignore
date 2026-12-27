@@ -40,3 +40,12 @@ story_reel_foundation/*/.hyperframes/
 story_reel_foundation/*/snaps*/
 story_reel_foundation/*/renders/
 story_reel_foundation/*/.thumbnails/
+
+# agency runtime: the event db, agent folders, run outputs (private, never committed)
+agency/workspace/
+
+# ready-to-post folders (G2): the reel, cover, caption and checklist never go to GitHub (rule 10)
+agency/ready/
+
+# agency office: built from agency/office/vendor by agency/office/build.mjs
+agency/office/static/vendor/

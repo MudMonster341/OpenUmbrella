@@ -1,0 +1,38 @@
+{
+  "reel": "kettle",
+  "version": "v2",
+  "title": "Kettle on a mountain",
+  "dur": 33.0,
+  "fps": 60,
+  "bpm": 120,
+  "sources": [
+    "Boiling point falls about 1 C per 300 m of altitude (pressure falls with height). Typical values: 100 C at sea level, ~97 C at 1 km, ~93 C at 2 km, ~83 C at 5 km, ~70-71 C on the summit of Everest (8.8 km, 8,849 m). Standard physical-chemistry reference tables and mountaineering physiology texts.",
+    "Tea steeped in ~70 C water extracts less and tastes weak (black tea is normally brewed at 95-100 C). Egg white sets from about 60 C but at ~70 C a boiled egg firms up very slowly, so it comes out runny/soft. The reel claims only 'weak tea' and 'runny egg', not a time.",
+    "Not claimed: that boiling water at altitude is harmless (70 C still scalds). The point on screen is only that boiling does not always mean 100 C."
+  ],
+  "music": {"lead_from": 4.5, "hat_from": 9.0, "kick_from": 13.5, "drop_at": 22.5, "payoff_to": 27.0, "end_from": 31.0},
+  "beats": [
+    {"id": 0, "t": 0.0, "event": 0.0, "caption": "WATER BOILS AT|*100°C*. RIGHT?", "extra_text": "0KM 100°C", "expr": "happy", "alt": 0, "temp": 100, "level": 0, "big": false, "comp": "beach"},
+    {"id": 1, "t": 3.5, "event": 4.55, "caption": "CLIMB. AIR GETS|*THINNER*", "extra_text": "1KM 97°C", "expr": "determined", "alt": 1, "temp": 97, "level": 1, "big": false, "comp": "climb"},
+    {"id": 2, "t": 8.0, "event": 9.05, "caption": "BOILING DROPS|TO *93°C*", "extra_text": "2KM 93°C", "expr": "curious", "alt": 2, "temp": 93, "level": 2, "big": false, "comp": "climb"},
+    {"id": 3, "t": 12.5, "event": 13.55, "caption": "NOW JUST *83°C*", "extra_text": "5KM 83°C", "expr": "worried", "alt": 5, "temp": 83, "level": 3, "big": false, "comp": "climb"},
+    {"id": 4, "t": 17.0, "event": 18.05, "caption": "EVEREST:|*70°C*", "extra_text": "8.8KM 70°C", "expr": "shocked", "alt": 8.8, "temp": 70, "level": 4, "big": true, "comp": "summit"},
+    {"id": 5, "t": 22.5, "event": 22.5, "caption": "WEAK TEA.|*RUNNY* EGG.", "extra_text": "8.8KM 70°C", "expr": "sad", "alt": 8.8, "temp": 70, "level": 4, "big": true, "comp": "payoff"},
+    {"id": 6, "t": 27.0, "event": 27.0, "caption": "BACK DOWN:|*100°C* AGAIN", "extra_text": "8.8KM 70°C", "expr": "happy", "alt": 8.8, "temp": 70, "level": 4, "big": true, "comp": "descent"},
+    {"id": 7, "t": 31.0, "event": 31.0, "caption": "TEA ON EVEREST:|WORTH *IT*?", "extra_text": "0KM 100°C", "expr": "hopeful", "alt": 0, "temp": 100, "level": 0, "big": false, "comp": "beach"}
+  ],
+  "post": {
+    "cover_t": 18.6,
+    "caption": {
+      "hook": "Water boils at 100°C. Right?",
+      "lines": [
+        "Climb a mountain and the air gets thinner.",
+        "Boiling drops to 93°C, then 83°C.",
+        "On Everest it is 70°C: weak tea, runny egg."
+      ],
+      "question": "Tea on Everest: worth it?"
+    },
+    "hashtags": ["#science", "#physics", "#everest", "#boilingpoint", "#altitude", "#didyouknow", "#tea", "#pixelart"],
+    "first_comment": "Boiling point falls about 1°C for every 300 m you climb, because air pressure falls with height. On the summit of Everest (8,849 m) it is about 70°C. That is still hot enough to scald."
+  }
+}

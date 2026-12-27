@@ -4,8 +4,38 @@
     {
       "name": "story-lab",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["--yes", "hyperframes@0.9.39", "preview", "--no-open", "--foreground", "--port=3002", "story_reel_foundation/lab"],
+      "runtimeArgs": [
+        "--yes",
+        "hyperframes@0.9.39",
+        "preview",
+        "--no-open",
+        "--foreground",
+        "--port=3002",
+        "story_reel_foundation/lab"
+      ],
       "port": 3002
+    },
+    {
+      "name": "agency",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "agency/server/app.py",
+        "--port",
+        "8765"
+      ],
+      "port": 8765
+    },
+    {
+      "name": "agency-test",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "agency/server/app.py",
+        "--port",
+        "8766",
+        "--no-runner",
+        "--test"
+      ],
+      "port": 8766
     }
   ]
 }

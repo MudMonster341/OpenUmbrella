@@ -1,0 +1,26 @@
+{
+  "reel": "octopus",
+  "version": "v2",
+  "title": "Octopus, three hearts",
+  "dur": 33.0,
+  "fps": 60,
+  "bpm": 96,
+  "heart_period": 0.9,
+  "stop": [21.0, 28.0],
+  "sources": [
+    "Octopuses have three hearts: two branchial (gill) hearts, one beside each gill, that push blood through the gills, and one systemic heart that pushes oxygenated blood to the rest of the body. Standard marine biology references (cephalopod circulatory system).",
+    "The systemic heart stops beating while the octopus swims (jet propulsion); this is widely given as one reason octopuses tire quickly when swimming and prefer to crawl. The reel says it stops and shows the octopus crawling; it does not claim that is the only reason.",
+    "Octopus blood is blue because it carries oxygen with the copper-based protein hemocyanin, not iron-based hemoglobin.",
+    "The cutaway is a schematic, not an anatomical drawing."
+  ],
+  "music": {"lead_from": 3.5, "riser": [17.0, 22.4], "drop_at": 22.5, "payoff_to": 28.0},
+  "beats": [
+    {"id": 0, "t": 0.0, "event": 0.0, "caption": "AN OCTOPUS HAS|*3 HEARTS*", "expr": "happy", "comp": "wide", "focus": "", "blue": false, "big": false},
+    {"id": 1, "t": 3.5, "event": 3.5, "caption": "TWO FEED|THE *GILLS*", "expr": "curious", "comp": "xray", "focus": "gill", "blue": false, "big": true},
+    {"id": 2, "t": 8.0, "event": 8.0, "caption": "ONE FEEDS|THE *BODY*", "expr": "calm", "comp": "xray", "focus": "body", "blue": false, "big": false},
+    {"id": 3, "t": 12.5, "event": 12.5, "caption": "BLUE BLOOD:|*COPPER*, NOT IRON", "expr": "proud", "comp": "xray", "focus": "", "blue": true, "big": false},
+    {"id": 4, "t": 17.0, "event": 17.0, "caption": "WATCH THE|*BODY* HEART", "expr": "determined", "comp": "wide", "focus": "body", "blue": false, "big": false},
+    {"id": 5, "t": 22.5, "event": 22.5, "caption": "IT *STOPS*|WHEN IT SWIMS", "expr": "tired", "comp": "xray_swim", "focus": "", "blue": true, "big": true},
+    {"id": 6, "t": 28.0, "event": 28.0, "caption": "IT CRAWLS INSTEAD.|WOULD YOU *SWIM*?", "expr": "hopeful", "comp": "crawl", "focus": "", "blue": false, "big": false}
+  ]
+}

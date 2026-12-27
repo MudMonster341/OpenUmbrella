@@ -4,6 +4,9 @@
     tools/reelkit/.venv/Scripts/python.exe tools/autoreview/autoreview.py films/<slug> \
         --video films/<slug>/renders/<file>.mp4 [--no-asr]
 
+A one-off reel (a loose mp4 and its beat-sheet JSON, no narrator; 2026-11-24, ROADMAP A24):
+    python tools/autoreview/autoreview.py --one-off <file>.mp4 --beats agency/pixel/beats/<name>.json     # tools/autoreview/oneoff.py
+
 A later part passes its own plan, voice and sound (2026-11-18, ROADMAP D19):
     ... --direction direction_p2.js --timing timing_p2.js --voice-dir voice_p2 --sound-dir sound_p2 [--draft]
 
@@ -487,7 +490,9 @@ def beat_table(plan):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
-    ap.add_argument("film"); ap.add_argument("--video", required=True); ap.add_argument("--no-asr", action="store_true")
+    ap.add_argument("film", nargs="?"); ap.add_argument("--video"); ap.add_argument("--no-asr", action="store_true")
+    ap.add_argument("--one-off", metavar="MP4", help="one-off mode (ROADMAP A24): a loose mp4 + --beats, no films/<slug>, plan or voice; see tools/autoreview/oneoff.py")
+    ap.add_argument("--beats", help="the one-off's beat-sheet JSON (agency/pixel/beats/<name>.json)")
     ap.add_argument("--quiet", action="store_true", help="print only failures and warnings (the full table is in AUTOREVIEW.md)")
     ap.add_argument("--direction", default="direction.js", help="the part's direction module in the lab (default direction.js = Part 1)")
     ap.add_argument("--timing", default="timing.js", help="the part's timing module in the lab (default timing.js = Part 1)")
@@ -495,6 +500,11 @@ def main():
     ap.add_argument("--sound-dir", default="sound", help="the part's sound folder in the film (default sound = Part 1)")
     ap.add_argument("--draft", action="store_true", help="a cheap draft below 50 fps the user asked for: V1 warns, V7 scales with fps")
     a = ap.parse_args()
+    if a.one_off:                                                       # a loose reel: every check that needs no plan and no voice
+        sys.path.insert(0, str(Path(__file__).resolve().parent)); import oneoff
+        res, _ = oneoff.run(a.one_off, a.beats, quiet=a.quiet)
+        return 0 if res["verdict"] == "PASS" else 1
+    if not a.film or not a.video: ap.error("a story reel needs film and --video (or use --one-off MP4 --beats JSON)")
     global DRAFT; DRAFT = a.draft
     film, video = (ROOT / a.film).resolve() if not Path(a.film).is_absolute() else Path(a.film), Path(a.video).resolve()
     plan = json.loads(sh(["node", "export_plan.mjs", a.direction, a.timing], cwd=LAB).stdout)

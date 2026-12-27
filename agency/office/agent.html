@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agency agent</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top"></header>
+<div class="shell">
+<nav class="sidenav" id="sidenav" aria-label="Agents"></nav>
+<main>
+  <h1 id="name">Agent</h1>
+  <p class="sub" id="role"></p>
+  <section class="panel">
+    <h2>Flow</h2>
+    <div class="flow" id="flow"><span class="empty">No flow on this card.</span></div>
+    <div class="flow-key"><span class="k stage">stage</span><span class="k gate">gate</span><span class="k handoff">handoff</span></div>
+  </section>
+  <div class="grid" style="margin-top:18px">
+    <div>
+      <section class="panel" id="task-panel" hidden></section>
+      <section class="panel">
+        <h2>Skills and instructions</h2>
+        <div class="filepick" id="filepick"><div class="files" id="files"></div>
+        <div class="reader" id="reader" hidden><div class="reader-head"><b id="reader-path"></b><span class="t" id="reader-size"></span></div><pre id="reader-text"></pre></div></div>
+      </section>
+      <section class="panel">
+        <h2>Recent activity</h2>
+        <ul class="feed" id="feed"><li class="empty">No events from this agent yet.</li></ul>
+      </section>
+    </div>
+    <aside>
+      <section class="panel"><h2>Card</h2><dl class="kv" id="card"></dl></section>
+      <section class="panel" id="runs-panel" hidden><h2>Headless runs</h2><table class="list" id="runs"><tbody></tbody></table></section>
+      <section class="panel soon"><h2>Chat, feedback, lessons</h2><b>Coming in M4.</b> One-to-one chat on this agent's own session, a feedback box, and its approved LESSONS.md.</section>
+    </aside>
+  </div>
+</main>
+</div>
+<script src="/static/common.js"></script>
+<script>
+(async () => {
+  A.header("");
+  await A.loadRoster();
+  const id = new URLSearchParams(location.search).get("id");
+  const a = A.roster.agents.find(x => x.id === id);
+  A.sidebar(id);
+  if (!a) {
+    document.querySelector("#name").textContent = id ? "Unknown agent" : "Pick an agent";
+    document.querySelector("#role").textContent = (id ? `No agent has the id "${id}". ` : "") + "Choose one from the Agents list.";
+    document.querySelectorAll("main > section, main > .grid").forEach(el => el.hidden = true);
+    A.live(1e12, () => {});   // keeps the header's live dot honest
+    return;
+  }
+  document.title = "Agency: " + a.name;
+  document.querySelector("#name").innerHTML = `<span class="chip" style="--c:${a.color};font-size:14px">${A.esc(a.name)}</span>`;
+  document.querySelector("#role").textContent = a.role;
+  const act = (A.roster.activity || {})[a.agent_type ?? "main"] || {};
+  const rows = [
+    ["Claude Code name", a.agent_type ?? "the main session"],
+    ["Built from", a.built_from],
+    ["Model ladder", (a.models || []).join(" → ")],
+    ["Tools", (a.tools || ["as its agent file says"]).join(", ")],
+    ["May write", (a.write || ["not scoped yet"]).join("\n")],
+    ["Permissions", a.permissions || "none (no headless runs)"],
+    ["Headless runs", a.headless ? "yes, from the task queue" : "not yet"],
+    ["Events", act.n || 0],
+    ["Tool calls", act.tools || 0],
+    ["Last seen", A.ago(act.last)],
+  ];
+  document.querySelector("#card").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${A.esc(v).replace(/\n/g, "<br>")}</dd>`).join("");
+
+  // ── flow: stages, gates and handoffs in order ──
+  const flow = a.flow || [];
+  if (flow.length) document.querySelector("#flow").innerHTML = flow.map((s, i) =>
+    (i ? `<span class="arrow" aria-hidden="true">→</span>` : "") +
+    `<div class="node ${A.esc(s.kind)}" style="--c:${a.color}" title="${A.esc(s.kind)}"><span>${A.esc(s.label)}</span></div>`).join("");
+
+  // ── skills: each file on the card opens in the reader ──
+  const files = (a.skills || []).concat(a.permissions ? [a.permissions] : []);
+  const fbox = document.querySelector("#files");
+  // a few files: a button row above the reader; many: a list beside it (the few-top / many-side rule)
+  document.querySelector("#filepick").classList.toggle("side", A.placement(files.length) === "side");
+  fbox.innerHTML = files.length ? files.map(p => `<button data-p="${A.esc(p)}">${A.esc(p.split("/").slice(-2).join("/"))}</button>`).join("")
+    : `<span class="empty">No files on this card.</span>`;
+  const open = async p => {
+    fbox.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.p === p));
+    const r = await fetch("/api/file?agent=" + encodeURIComponent(a.id) + "&path=" + encodeURIComponent(p), { cache: "no-store" });
+    const j = await r.json();
+    document.querySelector("#reader").hidden = false;
+    document.querySelector("#reader-path").textContent = p;
+    document.querySelector("#reader-size").textContent = j.bytes ? ` · ${j.bytes} bytes` : "";
+    document.querySelector("#reader-text").textContent = j.text ?? ("Could not open: " + (j.error || r.status));
+  };
+  fbox.querySelectorAll("button").forEach(b => b.onclick = () => open(b.dataset.p));
+
+  // ── activity ──
+  const key = a.agent_type ?? "main";
+  const feed = document.querySelector("#feed");
+  const add = (e, fresh) => {
+    feed.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    li.className = "k-" + e.kind + (fresh ? " new" : "");
+    li.innerHTML = `<span class="t">${A.time(e.ts)}</span><a class="t" href="/run.html?session=${encodeURIComponent(e.session_id)}#e${e.id}">${A.esc(e.session_id.slice(0, 8))}</a><span class="st" title="${A.esc(e.status)}">${A.esc(e.status || e.kind)}</span>`;
+    feed.prepend(li);
+  };
+  const recent = await A.get("/api/events?limit=200&agent=" + encodeURIComponent(key));
+  recent.forEach(e => add(e, false));
+  A.live(recent.length ? recent[recent.length - 1].id : 0, e => { if ((e.agent_type ?? "main") === key) add(e, true); });
+  // ── task queue and headless runs (M3) ──
+  if (a.headless) {
+    const tp = document.querySelector("#task-panel");
+    tp.hidden = false;
+    tp.innerHTML = `<h2>Give ${A.esc(a.name)} a task</h2><div id="tf"></div><h2 style="margin-top:14px">Its tasks</h2><table class="list" id="tasks"><tbody></tbody></table>`;
+    const drawTasks = async () => {
+      const ts = await A.get("/api/tasks?agent=" + encodeURIComponent(a.id));
+      A.setHTML(tp.querySelector("#tasks tbody"), ts.map(t => `<tr><td>${A.stateChip(t.state)}</td><td>${A.esc(t.title)}<div class="t">${A.esc(t.task_id)} · ${A.esc(t.model || "")}${t.note ? " · " + A.esc(t.note) : ""}</div></td><td class="num t">${A.ago(t.created)}</td></tr>`).join("")
+        || `<tr><td class="empty">No tasks yet.</td></tr>`);
+      const rs = await A.get("/api/runs?agent=" + encodeURIComponent(a.id));
+      const rp = document.querySelector("#runs-panel");
+      rp.hidden = !rs.length;
+      A.setHTML(rp.querySelector("tbody"), rs.map(r => `<tr><td>${A.stateChip(r.state)}</td><td><a href="/run.html?session=${encodeURIComponent(r.session_id)}">${A.esc(r.session_id.slice(0, 8))}</a><div class="t">${A.esc(r.model || "")} · exit ${r.exit_code ?? "-"}</div></td><td class="num t">${r.ended ? Math.round(r.ended - r.started) + "s" : "running"}</td></tr>`).join(""));
+    };
+    A.taskForm(tp.querySelector("#tf"), [a], a, drawTasks);
+    drawTasks();
+    setInterval(drawTasks, 4000);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agency</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top"></header>
+<div class="shell">
+<nav class="sidenav" id="sidenav" aria-label="Agents"></nav>
+<main>
+  <h1>The agency</h1>
+  <p class="sub">Who is doing what, live from Claude Code's hooks. Click an agent for its card and history, or a session for its full audit.</p>
+
+  <div class="agents" id="agents"></div>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>Live feed</h2>
+      <ul class="feed" id="feed"><li class="empty">No events yet. Start any Claude Code session in this project.</li></ul>
+    </section>
+    <aside>
+      <section class="panel">
+        <h2>Recent sessions</h2>
+        <table class="list" id="sessions"><tbody><tr><td class="empty">none yet</td></tr></tbody></table>
+      </section>
+      <section class="panel"><h2>Make one</h2><a href="/inbox.html#make"><b>Make a reel</b></a> from a brief, then review the script in the <a href="/inbox.html">Inbox</a>.</section>
+      <section class="panel soon"><h2>Stories, reels, formats</h2><b>Coming in M5.</b> The format library.</section>
+      <section class="panel soon"><h2>Telegram</h2><b>Coming in M4.</b> Approvals and delays, also sent to Telegram.</section>
+    </aside>
+  </div>
+</main>
+</div>
+<script src="/static/common.js"></script>
+<script>
+const working = {};   // agent key -> {status, ts}
+const IDLE_AFTER = 120; // seconds without an event before a desk shows idle
+
+function renderAgents() {
+  const act = A.roster.activity || {};
+  A.setHTML(document.querySelector("#agents"), A.roster.agents.map(a => {
+    const key = a.agent_type ?? "main";
+    const w = working[key];
+    const busy = w && (Date.now() / 1000 - w.ts) < IDLE_AFTER && !w.done;
+    const last = (act[key] || {}).last || (w && w.ts);
+    return `<a class="agent ${busy ? "working" : ""}" style="--c:${a.color}" href="/agent.html?id=${encodeURIComponent(a.id)}">
+      <div class="n"><span class="dot"></span>${A.esc(a.name)}</div>
+      <div class="r">${A.esc(a.role)}</div>
+      <div class="s">${busy ? A.esc(w.status) : "idle, last " + A.ago(last)}</div></a>`;
+  }).join(""));
+}
+
+function feedRow(e, fresh) {
+  const li = document.createElement("li");
+  li.className = "k-" + e.kind + (fresh ? " new" : "");
+  li.innerHTML = `<span class="t">${A.time(e.ts)}</span>${A.chip(e.agent_type)}<span class="st" title="${A.esc(e.status)}">${A.esc(e.status || e.kind)}</span>`;
+  li.style.cursor = "pointer";
+  li.onclick = () => location.href = "/run.html?session=" + encodeURIComponent(e.session_id) + "#e" + e.id;
+  return li;
+}
+
+function track(e) {
+  const key = e.agent_type ?? "main";
+  const done = e.kind === "subagentEnd" || e.kind === "turnEnd" || e.kind === "sessionEnd";
+  working[key] = { status: e.status || e.kind, ts: e.ts, done };
+  // A subagent start event is fired in the parent's context too; mark that desk busy.
+  if (e.kind === "subagentStart" && e.agent_type) working[e.agent_type] = { status: "Starting", ts: e.ts, done: false };
+}
+
+async function loadSessions() {
+  const rows = await A.get("/api/sessions");
+  A.setHTML(document.querySelector("#sessions tbody"), rows.length ? rows.slice(0, 12).map(s => `
+    <tr><td><a href="/run.html?session=${encodeURIComponent(s.session_id)}">${A.esc(s.session_id.slice(0, 8))}</a>
+      <div class="t">${A.esc((s.agents || "main only").replace(/,/g, ", "))}</div></td>
+    <td class="num">${s.tools || 0} tools<div class="t">${A.ago(s.last)}</div></td></tr>`).join("")
+    : `<tr><td class="empty">none yet</td></tr>`);
+}
+
+(async () => {
+  A.header("Home");
+  await A.loadRoster();
+  A.sidebar(null);
+  const recent = await A.get("/api/events?limit=80");
+  const feed = document.querySelector("#feed");
+  if (recent.length) feed.innerHTML = "";
+  for (const e of recent) { feed.prepend(feedRow(e, false)); track(e); }
+  renderAgents();
+  loadSessions();
+  const after = recent.length ? recent[recent.length - 1].id : 0;
+  A.live(after, e => {
+    feed.querySelector(".empty")?.remove();
+    feed.prepend(feedRow(e, true));
+    while (feed.children.length > 300) feed.lastChild.remove();
+    track(e);
+    renderAgents();
+  });
+  setInterval(() => { renderAgents(); loadSessions(); }, 10000);
+})();
+</script>
+</body>
+</html>

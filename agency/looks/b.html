@@ -1,0 +1,84 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style></head><body>
+<script type="module">
+/* Look B: flat 2D pixel art drawn in code at 180x320, layered for parallax, upscaled 6x with nearest-neighbour.
+   Each layer is shifted by (camera offset x layer factor), rounded to whole pixels. Same neutral scene as A and C. */
+import { PALETTE } from "./palette.js";
+const W = 180, H = 320, S = 6;
+const C = { ink: 0, plum: 1, red: 2, orange: 3, yellow: 4, lime: 5, green: 6, teal: 7, navy: 8, blue: 9, sky: 10, cyan: 11, white: 12, grey: 13, slate: 14, dslate: 15, brown: 16, tan: 17, skin: 18, skind: 19, wood: 20, woodd: 21, greend: 22, cream: 23 };
+const hex = (i) => "#" + PALETTE[i].toString(16).padStart(6, "0");
+const low = document.createElement("canvas"); low.width = W; low.height = H; const g = low.getContext("2d");
+const out = document.createElement("canvas"); out.width = W * S; out.height = H * S; document.body.appendChild(out);
+const o = out.getContext("2d"); o.imageSmoothingEnabled = false;
+let ox = 0;                                            // current layer shift in pixels
+const R = (x, y, w, h, c) => { g.fillStyle = hex(c); g.fillRect(Math.round(x + ox), Math.round(y), w, h); };
+const dither = (x, y, w, h, c) => { g.fillStyle = hex(c); for (let j = 0; j < h; j++) for (let i = (j & 1); i < w; i += 2) g.fillRect(Math.round(x + ox) + i, y + j, 1, 1); };
+
+function draw(t) {
+  const k = Math.min(Math.max(t / 4, 0), 1), cam = (k - 0.5) * 16;   // camera offset in internal pixels
+  const layer = (f) => { ox = Math.round(-cam * f); };
+  /* sky seen through the window area is painted on the wall layer's back: draw far layers first */
+  layer(0.1); R(-20, 0, W + 40, H, C.navy);                         // backdrop (behind everything)
+  /* wall layer (factor 0.7) */
+  layer(0.7);
+  R(-10, 0, W + 20, 232, C.cream); dither(-10, 0, W + 20, 40, C.tan); R(-10, 224, W + 20, 8, C.woodd);   // wall, top shading, skirting
+  R(-10, 214, W + 20, 10, C.tan);                                           // wainscot band
+  /* window with far skyline, parallax inside the pane */
+  const wx = 100, wy = 30, ww = 56, wh = 70;
+  R(wx - 3, wy - 3, ww + 6, wh + 6, C.white);
+  g.save(); g.beginPath(); g.rect(wx + ox, wy, ww, wh); g.clip();
+  ox = Math.round(-cam * 0.15); R(wx - 10, wy, ww + 30, wh, C.sky); dither(wx - 10, wy + 30, ww + 30, 18, C.cyan); R(wx - 10, wy + 48, ww + 30, 30, C.cyan);
+  [[2, 34, 10, 36], [14, 24, 8, 46], [24, 38, 12, 32], [38, 28, 9, 42], [50, 36, 12, 34]].forEach(([x, y, w, h]) => { R(wx + x - 4, wy + y + 8, w, h, C.slate); });
+  ox = Math.round(-cam * 0.32);
+  [[-2, 50, 16, 20], [18, 44, 12, 26], [34, 54, 18, 16], [54, 46, 12, 24]].forEach(([x, y, w, h]) => { R(wx + x, wy + y, w, h, C.dslate); });
+  [[6, 56], [22, 50], [40, 60], [58, 54]].forEach(([x, y]) => R(wx + x, wy + y, 2, 2, C.yellow));
+  g.restore(); layer(0.7);
+  R(wx + ww / 2 - 1, wy, 2, wh, C.white); R(wx, wy + wh / 2 - 1, ww, 2, C.white);   // mullions
+  R(wx - 6, wy + wh + 3, ww + 12, 4, C.white); R(wx - 6, wy + wh + 7, ww + 12, 2, C.grey);
+  /* shelf */
+  const sx = 16, sy = 92;
+  R(sx, sy, 62, 3, C.wood); R(sx, sy + 3, 62, 1, C.woodd);
+  R(sx + 4, sy - 12, 4, 12, C.red); R(sx + 9, sy - 15, 4, 15, C.green); R(sx + 14, sy - 10, 4, 10, C.yellow); R(sx + 5, sy - 12, 1, 12, C.plum);
+  R(sx + 28, sy - 7, 7, 7, C.white); R(sx + 35, sy - 5, 2, 3, C.white); R(sx + 29, sy - 7, 5, 1, C.brown);      // mug
+  R(sx + 46, sy - 6, 8, 6, C.orange); R(sx + 47, sy - 6, 6, 1, C.woodd);                                        // pot
+  R(sx + 46, sy - 13, 3, 7, C.green); R(sx + 50, sy - 15, 3, 9, C.greend); R(sx + 52, sy - 11, 3, 5, C.green); // leaves
+  R(sx + 22, sy - 46, 22, 18, C.woodd); R(sx + 24, sy - 44, 18, 14, C.blue); R(sx + 28, sy - 40, 6, 6, C.cyan); R(sx + 24, sy - 34, 18, 4, C.teal); // framed picture
+  /* mid layer (factor 1.0): chair back and the person */
+  layer(1.0);
+  R(62, 150, 56, 70, C.dslate); R(62, 150, 56, 2, C.slate);                       // chair back
+  R(70, 168, 40, 50, C.blue); R(70, 168, 40, 3, C.navy); R(70, 168, 3, 50, C.navy); R(107, 168, 3, 50, C.navy); dither(94, 175, 16, 40, C.navy);  // torso
+  const bob = Math.round(Math.sin(t * 2.2) * 0.6), tip = Math.sin(t * 1.1) > 0.2 ? 1 : 0, hx = 80 + Math.round(2 * Math.sin(t * 0.8)), hy = 134 + bob + tip;
+  R(86, 160, 10, 9, C.skind);                                                    // neck
+  R(hx, hy, 22, 25, C.skin); R(hx, hy + 20, 22, 5, C.skind); dither(hx + 15, hy + 5, 7, 18, C.skind);   // head, shadow side
+  R(hx - 1, hy - 4, 24, 8, C.woodd); R(hx - 1, hy - 4, 5, 22, C.woodd); R(hx + 18, hy, 5, 8, C.woodd); R(hx + 4, hy - 5, 12, 2, C.brown);  // hair
+  const blink = (t % 2.6) > 2.5;
+  if (blink) { R(hx + 5, hy + 12, 4, 1, C.ink); R(hx + 13, hy + 12, 4, 1, C.ink); } else { R(hx + 5, hy + 10, 3, 4, C.white); R(hx + 6, hy + 11, 2, 3, C.ink); R(hx + 13, hy + 10, 3, 4, C.white); R(hx + 14, hy + 11, 2, 3, C.ink); }
+  R(hx + 2, hy + 8, 6, 1, C.woodd); R(hx + 12, hy + 8, 6, 1, C.woodd);          // brows
+  R(hx + 10, hy + 14, 2, 3, C.skind);                                            // nose
+  const sm = Math.sin(t * 1.3) > 0; R(hx + 7, hy + 20, 8, 1, C.red); if (sm) { R(hx + 6, hy + 19, 1, 1, C.red); R(hx + 15, hy + 19, 1, 1, C.red); }   // mouth
+  /* arms: left on the desk, right holding the phone */
+  R(62, 170, 8, 30, C.blue); R(62, 196, 8, 14, C.skin); R(62, 170, 2, 30, C.navy);
+  const tap = Math.round(Math.sin(t * 3) * 1);
+  R(110, 170, 8, 18, C.blue); R(114, 184, 8, 6, C.blue); R(112, 160 + tap, 8, 26, C.skin); R(108, 142 + tap, 14, 24, C.ink); R(109, 143 + tap, 12, 20, Math.sin(t * 6) > 0 ? C.cyan : C.sky); R(113, 156 + tap, 4, 8, C.skin);
+  /* foreground layer (factor 2.0): desk, lamp, mug, notebook, plant */
+  layer(2.0);
+  R(-30, 204, W + 60, 6, C.tan); R(-30, 210, W + 60, 2, C.wood); R(-30, 212, W + 60, 46, C.wood); R(-30, 212, W + 60, 2, C.tan); dither(-30, 214, W + 60, 40, C.woodd); R(-30, 256, W + 60, 4, C.woodd);   // desk top and front
+  R(-6, 212, 4, 48, C.brown); R(184, 212, 4, 48, C.brown);
+  R(60, 200, 28, 3, C.green); R(60, 203, 28, 1, C.greend);                       // notebook
+  R(128, 196, 7, 8, C.white); R(135, 198, 2, 4, C.white);                         // mug
+  /* lamp with a dithered warm glow */
+  R(18, 198, 14, 5, C.ink); R(24, 168, 2, 32, C.slate); R(24, 166, 18, 2, C.slate); R(36, 160, 16, 10, C.orange); R(38, 158, 12, 3, C.red); R(40, 170, 8, 3, C.yellow);
+  g.globalAlpha = 0.45; dither(18, 172, 52, 30, C.yellow); g.globalAlpha = 1;
+  /* floor and rug, then plant very near the lens (factor 3.0) */
+  layer(1.4);
+  R(-30, 260, W + 60, 60, C.wood); dither(-30, 260, W + 60, 60, C.woodd); R(34, 276, 112, 44, C.red); R(34, 276, 112, 3, C.plum); dither(38, 284, 104, 30, C.plum);
+  layer(3.0);
+  R(-26, 262, 36, 46, C.red); R(-26, 262, 36, 4, C.plum); R(-22, 306, 28, 14, C.red); dither(-26, 270, 36, 36, C.plum);
+  const blade = (x, y, h, lean, c, w0) => { for (let j = 0; j < h; j++) { const w = Math.max(1, Math.round(w0 * (1 - j / h) + 1)); R(x + Math.round(lean * (j / h) * (j / h) * h * 0.5) - (w >> 1), y - j, w, 1, c); } };
+  blade(-6, 270, 80, -0.5, C.green, 7); blade(2, 270, 96, 0.3, C.greend, 7); blade(8, 270, 70, 0.9, C.green, 6); blade(-14, 270, 56, -1.1, C.greend, 6); blade(14, 270, 52, 1.2, C.green, 5);
+  /* vignette: dark band at the very top, dithered */
+  ox = 0; dither(0, 0, W, 10, C.dslate);
+}
+const gl0 = 0;
+window.__look = { canvas: out, renderAt(t) { const t0 = performance.now(); draw(t); o.drawImage(low, 0, 0, W * S, H * S); return performance.now() - t0 + gl0; } };
+window.__ready = true;
+</script></body></html>

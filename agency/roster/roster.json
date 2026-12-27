@@ -1,0 +1,91 @@
+{
+  "_note": "The roster cards. agent_type = the Claude Code subagent name in .claude/agents/ (null = the main session). models = the model ladder, first rung first. floor = the model the orchestrator steps down to when the usage gate says warn (only cards that have one step down). permissions = the --settings file a headless run gets. write = the folder scopes guard.py enforces (fail-closed for headless runs since M3). skills = the .md files the Agent page can open (only these paths are served). flow = stages, gates and handoffs, drawn on the Agent page. headless = whether runner_claude.py may start this agent from the task queue.",
+  "agents": [
+    {"id": "director", "name": "Director", "agent_type": null, "role": "Plans runs, decides what needs you", "models": ["opus", "sonnet"], "color": "#c084fc", "built_from": "the main session (for now)",
+     "headless": false,
+     "skills": ["CLAUDE.md", "agency/HANDOFF.md", ".claude/skills/market-research/SKILL.md"],
+     "flow": [
+       {"kind": "stage", "label": "Brief from you"},
+       {"kind": "stage", "label": "Split into tasks"},
+       {"kind": "handoff", "label": "Delegate to a desk"},
+       {"kind": "gate", "label": "Spot-check the report"},
+       {"kind": "handoff", "label": "Decision to you"}
+     ]},
+    {"id": "scout", "name": "Scout", "agent_type": "market-researcher", "role": "Market and tool research (read-only web)", "models": ["haiku", "freellm"], "color": "#38bdf8", "built_from": ".claude/agents/market-researcher.md",
+     "headless": true,
+     "permissions": "agency/permissions/scout.json",
+     "tools": ["WebSearch", "WebFetch", "Read", "Grep", "Glob", "Write"],
+     "write": ["agency/workspace/agents/scout/*", "agency/workspace/shared/research/*"],
+     "skills": [".claude/agents/market-researcher.md", ".claude/skills/market-research/SKILL.md"],
+     "flow": [
+       {"kind": "handoff", "label": "Task from the Director"},
+       {"kind": "stage", "label": "Search and fetch (public pages only)"},
+       {"kind": "gate", "label": "Every claim tagged, licence class named"},
+       {"kind": "stage", "label": "Report under 400 words"},
+       {"kind": "handoff", "label": "Hand back to the Director"}
+     ]},
+    {"id": "analyst", "name": "Reel analyst", "agent_type": "reel-analyst", "role": "Reads one ingested reel into a review and a pattern card", "models": ["haiku"], "color": "#22d3ee", "built_from": ".claude/agents/reel-analyst.md",
+     "headless": true,
+     "permissions": "agency/permissions/analyst.json",
+     "tools": ["Read", "Grep", "Glob", "Write"],
+     "write": ["agency/workspace/agents/analyst/*", "research/reels/*"],
+     "skills": [".claude/agents/reel-analyst.md", ".claude/skills/market-research/SKILL.md"],
+     "flow": [
+       {"kind": "handoff", "label": "An ingested reel (reelkit)"},
+       {"kind": "stage", "label": "Read frames, transcript, cuts"},
+       {"kind": "stage", "label": "Fill REVIEW.md"},
+       {"kind": "stage", "label": "Pattern card"},
+       {"kind": "handoff", "label": "Hand back to the Director"}
+     ]},
+    {"id": "writer", "name": "Writer", "agent_type": "writer", "role": "Ideas, hooks and scripts", "models": ["sonnet", "haiku", "freellm"], "color": "#fbbf24", "built_from": ".claude/agents/writer.md",
+     "headless": true,
+     "permissions": "agency/permissions/writer.json",
+     "tools": ["Read", "Grep", "Glob", "Write"],
+     "write": ["agency/workspace/agents/writer/*"],
+     "skills": [".claude/agents/writer.md", ".claude/skills/story-reel/SKILL.md", "market_research_and_intelligence/story/STORY_TEMPLATE.md", "agency/skills/ootto/virality/SKILL.md", "agency/skills/ootto/viral-hook-writer/SKILL.md", "agency/skills/ootto/reel-scripter/SKILL.md", "agency/skills/ootto/on-screen-text-writer/SKILL.md", "agency/skills/ootto/cta-writer/SKILL.md", "agency/skills/ootto/ab-hook-tester/SKILL.md", "agency/skills/ootto/humanizer/SKILL.md"],
+     "flow": [
+       {"kind": "handoff", "label": "Research from the Scout"},
+       {"kind": "stage", "label": "Hooks"},
+       {"kind": "stage", "label": "Script"},
+       {"kind": "gate", "label": "scriptcheck"},
+       {"kind": "handoff", "label": "To the Script judge"}
+     ]},
+    {"id": "script-judge", "name": "Script judge", "agent_type": "script-critic", "role": "Judges a script before anything is voiced", "models": ["opus", "sonnet"], "floor": "sonnet", "color": "#f87171", "built_from": ".claude/agents/script-critic.md",
+     "headless": true,
+     "permissions": "agency/permissions/script-judge.json",
+     "tools": ["Read", "Grep", "Glob", "WebSearch", "Write"],
+     "write": ["agency/workspace/agents/script-judge/*"],
+     "skills": [".claude/agents/script-critic.md", ".claude/skills/story-reel/SKILL.md", "agency/skills/ootto/virality/SKILL.md", "agency/skills/ootto/viral-hook-writer/SKILL.md", "agency/skills/ootto/on-screen-text-writer/SKILL.md", "agency/skills/ootto/cta-writer/SKILL.md"],
+     "flow": [
+       {"kind": "handoff", "label": "Script from the Writer"},
+       {"kind": "stage", "label": "Read STORY.md in full"},
+       {"kind": "gate", "label": "Numbered failures, or pass"},
+       {"kind": "handoff", "label": "Verdict to you (max two rounds)"}
+     ]},
+    {"id": "animator", "name": "Animator", "agent_type": "animator", "role": "Builds and renders a draft", "models": ["sonnet", "opus"], "color": "#34d399", "built_from": "not built yet (M5)",
+     "headless": false,
+     "skills": [".claude/skills/story-reel/SKILL.md", "agency/skills/ootto/on-screen-text-writer/SKILL.md", "market_research_and_intelligence/styles/pixel_mascot.md"],
+     "flow": [
+       {"kind": "handoff", "label": "Approved script"},
+       {"kind": "stage", "label": "Voice"},
+       {"kind": "stage", "label": "Build scenes"},
+       {"kind": "stage", "label": "Render (ship.py)"},
+       {"kind": "handoff", "label": "To the Final judge"}
+     ]},
+    {"id": "final-judge", "name": "Final judge", "agent_type": "film-critic", "role": "Judges the render by looking", "models": ["opus", "sonnet"], "floor": "sonnet", "color": "#fb923c", "built_from": ".claude/agents/film-critic.md",
+     "headless": false,
+     "permissions": "agency/permissions/final-judge.json",
+     "tools": ["Read", "Grep", "Glob", "Write"],
+     "write": ["agency/workspace/agents/final-judge/*"],
+     "skills": [".claude/agents/film-critic.md", ".claude/skills/auto-review/SKILL.md"],
+     "flow": [
+       {"kind": "handoff", "label": "Render from the Animator"},
+       {"kind": "gate", "label": "autoreview must pass"},
+       {"kind": "stage", "label": "Look at the frames"},
+       {"kind": "gate", "label": "Numbered failures, or pass"},
+       {"kind": "handoff", "label": "Verdict to you"}
+     ]},
+    {"id": "helpers", "name": "Helpers", "agent_type": "Explore", "role": "Built-in read-only search agents", "models": ["inherited"], "color": "#94a3b8", "built_from": "Claude Code built-in",
+     "headless": false, "skills": [], "flow": []}
+  ]
+}

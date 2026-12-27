@@ -1,0 +1,27 @@
+{
+  "_note": "Headless permissions for the writer (agency step a). Passed with --settings by agency/core/runner_claude.py. defaultMode dontAsk: anything not allowed here is denied, never prompted. guard.py checks the same write scope a second time (fail-closed). Never bypassPermissions. No web access: the Writer works from the brief and the Scout's and analyst's reports.",
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Edit(./agency/workspace/agents/writer/**)"
+    ],
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Bash",
+      "PowerShell",
+      "NotebookEdit",
+      "Read(./.env)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)",
+      "Edit(./.claude/**)",
+      "Edit(./agency/core/**)",
+      "Edit(./agency/permissions/**)",
+      "Edit(./agency/roster/**)"
+    ]
+  }
+}

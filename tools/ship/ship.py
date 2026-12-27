@@ -38,6 +38,14 @@ def step(name, ok, detail=""):
     if not ok: sys.exit(1)
 
 
+def ig_encode(video, audio, out, fps):
+    """THE Instagram encode (compact, Meta's Reels spec; docs/INSTAGRAM_SPECS.md): picture from `video`, sound from `audio` (the same file for a
+    finished mp4). The one place it is written: ship.py step 6 and tools/ship/ready.py both call it. 112k AAC: ffmpeg's 128k lands at ~136 kbit/s, over Meta's 128."""
+    return run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-i", str(audio), "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "medium",
+                "-crf", "20", "-maxrate", "8M", "-bufsize", "16M", "-profile:v", "high", "-level:v", "4.2", "-pix_fmt", "yuv420p", "-g", str(int(round(2 * fps))),
+                "-x264-params", "open-gop=0", "-c:a", "aac", "-b:a", "112k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(out)])
+
+
 def frames(video: Path, times, out: Path, width=270, cols=None):
     """one frame per time, tiled into one PNG (the order of the times, left to right, top to bottom)"""
     tmp = out.parent / (out.stem + "_tmp"); tmp.mkdir(parents=True, exist_ok=True)
@@ -137,9 +145,7 @@ def main():
     # 6. the Instagram file: compact, Meta's Reels spec (docs/INSTAGRAM_SPECS.md), checked by ig_check.py. Encoded from the silent
     #    render + master.wav (one lossy step, not two). 112k AAC: ffmpeg's 128k lands at ~136 kbit/s, over Meta's 128 (2026-11-17)
     ig = rd / f"{name}_ig.mp4"
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(silent), "-i", str(master), "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "medium",
-         "-crf", "20", "-maxrate", "8M", "-bufsize", "16M", "-profile:v", "high", "-level:v", "4.2", "-pix_fmt", "yuv420p", "-g", str(2 * a.fps),
-         "-x264-params", "open-gop=0", "-c:a", "aac", "-b:a", "112k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(ig)])
+    ig_encode(silent, master, ig, a.fps)
     r = run([sys.executable, str(ROOT / "tools" / "ship" / "ig_check.py"), str(ig)]); r_ig_ok = r.returncode == 0
     print(("ok    " if r.returncode == 0 else "FAIL  ") + r.stdout.strip().replace("\n", "\n      ") + f" -> {ig.relative_to(ROOT).as_posix()}")
 

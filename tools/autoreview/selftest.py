@@ -115,6 +115,10 @@ def main():
     ok("T11 E3 passes moods that are heard, fails a 'high' line read cold", c1["E3"]["pass"] and not c2["E3"]["pass"] and "L00" in c2["E3"]["value"],
        f"clean: {c1['E3']['value']}; planted: {c2['E3']['value']}")
 
+    # T12-T27 (2026-11-24, ROADMAP A24): the one-off mode, every check proven on a planted fault (tools/autoreview/selftest_oneoff.py)
+    import selftest_oneoff
+    selftest_oneoff.run_tests(tmp, ok)
+
     print(f"SELFTEST {'PASS' if not fails else 'FAIL'}: {len(ran) if not fails else len(fails)} {'tests pass' if not fails else 'failed: ' + ', '.join(fails)}")
     return 1 if fails else 0
 

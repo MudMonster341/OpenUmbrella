@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agency · office</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { display: flex; flex-direction: column; height: 100vh; margin: 0; }
+  main.office { flex: 1; width: 100%; max-width: none; box-sizing: border-box; margin: 0; display: grid; grid-template-columns: 1fr 300px; gap: 12px; padding: 12px; min-height: 0; }
+  #office-wrap { position: relative; min-height: 0; min-width: 0; border-radius: 10px; overflow: hidden; background: #12131a; }
+  #office { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; cursor: pointer; }
+  #labels { position: absolute; inset: 0; pointer-events: none; }
+  .tag, .plate { position: absolute; left: 0; top: 0; white-space: nowrap; font: 600 11px/1.2 ui-monospace, Consolas, monospace; }
+  .tag { padding: 1px 5px; border-radius: 4px; background: rgba(15, 16, 24, .72); color: #cbd2e0; border-left: 3px solid var(--c); opacity: .75; }
+  .tag.on { opacity: 1; color: #fff; background: rgba(15, 16, 24, .9); }
+  .say { position: absolute; left: 0; top: 0; max-width: 220px; padding: 4px 8px; border-radius: 8px; background: #fbfbfd; color: #16171f;
+         font: 600 12px/1.25 system-ui, sans-serif; box-shadow: 0 2px 0 rgba(0,0,0,.35); white-space: normal; z-index: 2; }
+  .say::after { content: ""; position: absolute; left: 50%; bottom: -5px; margin-left: -5px; border: 5px solid transparent; border-bottom: 0; border-top-color: #fbfbfd; }
+  .say.idle { background: #d9dce6; color: #4a4f63; font-weight: 500; font-style: italic; }
+  .say.idle::after { border-top-color: #d9dce6; }
+  .say.sleep { background: #2b3350; color: #c7d2fe; font-style: normal; letter-spacing: .15em; }
+  .say.sleep::after { border-top-color: #2b3350; }
+  .plate { padding: 1px 6px; border-radius: 3px; background: var(--c); color: #111; font-size: 10px; opacity: .9; }
+  aside.side { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+  aside h3 { margin: 4px 0; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8b93a7; }
+  .who { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding: 6px 8px; border-radius: 6px; border-left: 3px solid var(--c);
+         background: rgba(255, 255, 255, .03); color: inherit; text-decoration: none; margin-bottom: 4px; }
+  .who.busy { background: rgba(255, 255, 255, .08); }
+  .who .st { grid-column: 1 / -1; font-size: 12px; color: #9aa3b5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who.busy .st { color: #e6e9ef; }
+  .who .ago { font-size: 11px; color: #6b7280; grid-row: 1; grid-column: 2; }
+  .who .n { font-size: 11px; color: var(--c); }
+  .ev { font-size: 12px; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, .05); overflow-wrap: anywhere; }
+  .muted { color: var(--muted); }
+  @media (max-width: 720px) { body { height: auto; } main.office { grid-template-columns: 1fr; grid-template-rows: 70vw auto; } }
+</style>
+</head>
+<body>
+<header class="top"></header>
+<main class="office">
+  <div id="office-wrap"><canvas id="office"></canvas><div id="labels"></div></div>
+  <aside class="side">
+    <div><h3>Who is doing what</h3><div id="who"></div></div>
+    <div><h3>Queue a task</h3><div id="taskbox"></div><div id="queue" style="margin-top:6px"></div></div>
+    <div><h3>Usage (estimate)</h3><div id="usage" class="muted">reading the ledger…</div></div>
+    <div><h3>Live</h3><div id="ticker"></div></div>
+    <div class="muted" style="font-size:11px">Click a character to open its agent page. Engine: pixel-agents (MIT), art: ours.</div>
+  </aside>
+</main>
+<script src="/static/common.js"></script>
+<script type="module" src="/static/office/main.js"></script>
+</body>
+</html>

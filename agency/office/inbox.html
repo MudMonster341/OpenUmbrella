@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox - Agency</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top"></header>
+<div class="shell">
+<nav class="sidenav" id="sidenav" aria-label="Agents"></nav>
+<main>
+  <h1>Inbox</h1>
+  <p class="sub">Reels the agency is making. Anything waiting for your decision is at the top.</p>
+
+  <section class="panel" id="make">
+    <h2>Make one</h2>
+    <form class="taskform" id="makeform">
+      <select name="mode" aria-label="Kind of reel">
+        <option value="oneoff">One-off reel (a single film)</option>
+        <option value="story">Story (a part of a series)</option>
+      </select>
+      <textarea name="brief" maxlength="2000" required placeholder="The brief: what the reel is about, who it is for, what you want the viewer to feel."></textarea>
+      <textarea name="links" class="short" placeholder="Reference links, one per line (optional, up to 5, http or https)"></textarea>
+      <select name="when" aria-label="Start now or add to the queue">
+        <option value="now">Start now</option>
+        <option value="queue">Add to queue (picked up one at a time)</option>
+      </select>
+      <div class="row" id="queueopts" hidden>
+        <label class="t">Not before (your local time, optional) <input type="datetime-local" name="at"></label>
+        <label class="t">Priority (higher goes first) <input type="number" name="priority" value="0" min="-1000" max="1000" step="1"></label>
+      </div>
+      <div class="row"><button class="btn primary" type="submit">Make it</button><span class="msg" id="makemsg"></span></div>
+    </form>
+  </section>
+
+  <section class="panel" id="queue">
+    <h2>Queue</h2>
+    <p class="t" id="queuenote"></p>
+    <div id="queuelist"><p class="empty">Loading...</p></div>
+  </section>
+
+  <div id="chains" class="chains"><p class="empty">Loading...</p></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</main>
+</div>
+<script src="/static/common.js"></script>
+<script>
+const STAGE_WHAT = { "approve-script": "approve the script", "inbox": "approve the finished reel" };
+const drafts = new Map();      // approval id -> the send-back note being typed (kept across re-renders)
+const $chains = document.querySelector("#chains"), $queue = document.querySelector("#queuelist"), $qnote = document.querySelector("#queuenote");
+let queueRows = [];
+let busy = false, toastTimer = null;
+
+function toast(msg, bad) {
+  const t = document.querySelector("#toast");
+  t.textContent = msg; t.className = "toast show" + (bad ? " bad" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.className = "toast"; }, 6000);
+}
+
+function status(c) {
+  if (c.state === "awaiting-approval") {
+    const what = STAGE_WHAT[c.open_approval?.stage || c.stage] || "decide";
+    return { key: "waiting", label: "waiting for you", detail: "Needs you: " + what };
+  }
+  if (c.state === "running") return { key: "running", label: "running", detail: "At stage: " + (c.stage || "starting") };
+  if (c.state === "done") return { key: "done", label: "done", detail: c.note || "" };
+  return { key: "stopped", label: c.state === "failed" ? "stopped (failed)" : "stopped", detail: c.note || "no reason recorded" };
+}
+const ORDER = { waiting: 0, running: 1, done: 2, stopped: 3 };
+
+const url = (c, rel) => "/chain-files/" + encodeURIComponent(c.chain_id) + "/" + rel.split("/").map(encodeURIComponent).join("/");
+const pretty = t => { try { return JSON.stringify(JSON.parse(t), null, 2); } catch { return t; } };
+const pre = (t) => `<pre>${A.esc(t)}</pre>`;
+
+function renderChain(c) {
+  const st = status(c), ap = c.open_approval, tx = c.texts || {}, f = c.files || {};
+  const brief = (c.brief || "").trim();
+  let body = "";
+  if (c.links && c.links.length) body += `<p class="t">Links: ${c.links.map(l => A.esc(l)).join(" , ")}</p>`;
+  if (brief.length > 140) body += `<details><summary>Full brief</summary>${pre(brief)}</details>`;
+  body += `<p class="t">${A.esc(st.detail)}</p>`;
+  if (ap) {
+    if (tx.script_md) body += `<h3>Script</h3>${pre(tx.script_md)}`;
+    if (tx.script) body += `<details ${tx.script_md ? "" : "open"}><summary>${tx.script_md ? "Script data (json)" : "Script"}</summary>${pre(pretty(tx.script))}</details>`;
+    if (!tx.script && !tx.script_md) body += `<p class="empty">No script file found for this chain.</p>`;
+    if (c.verdict) body += `<h3>Judge's verdict <span class="verdict ${c.verdict === "PASS" ? "pass" : "fail"}">${A.esc(c.verdict)}</span></h3><details><summary>Judge's report</summary>${pre(tx.verdict || "")}</details>`;
+    else body += `<h3>Judge's verdict</h3><p class="t">No verdict from the judge for this chain.</p>`;
+    if (tx.scriptcheck) body += `<details><summary>scriptcheck output</summary>${pre(tx.scriptcheck)}</details>`;
+    body += `<div class="decide" data-aid="${ap.approval_id}">
+      <textarea class="note" maxlength="1000" placeholder="Note for the writer (needed to be useful when you send it back)" aria-label="Note"></textarea>
+      <div class="row">
+        <button class="btn primary" data-act="approve">Approve</button>
+        <button class="btn" data-act="send-back">Send back</button>
+        <button class="btn danger" data-act="reject">Reject</button>
+      </div></div>`;
+  } else {
+    if (f.mp4) body += `<video controls preload="metadata" playsinline ${f.contact ? `poster="${url(c, f.contact)}"` : ""} src="${url(c, f.mp4)}"></video>`;
+    if (f.contact) body += `<a href="${url(c, f.contact)}" target="_blank" rel="noopener"><img class="contact" alt="Contact sheet" src="${url(c, f.contact)}"></a>`;
+    if (f.script && !f.mp4) body += `<details><summary>Script</summary>${pre(pretty(tx.script || ""))}</details>`;
+    const past = (c.approvals || []).filter(a => a.decision).map(a => `${a.stage}: ${a.decision}${a.note ? " (" + a.note + ")" : ""}`);
+    if (past.length) body += `<p class="t">Your decisions: ${A.esc(past.join("; "))}</p>`;
+  }
+  return `<div class="chain-head">
+      <span class="state s-${st.key}">${A.esc(st.label)}</span><span class="mode">${A.esc(c.mode)}</span>
+      <b class="ttl" title="${A.esc(brief)}">${A.esc(brief.length > 140 ? brief.slice(0, 140) + "..." : brief)}</b></div>
+    <div class="t meta">${A.esc(c.chain_id)} &middot; started ${A.esc(new Date(c.created * 1000).toLocaleString())} &middot; round ${c.round}</div>${body}`;
+}
+
+function paint(list) {
+  list.sort((a, b) => (ORDER[status(a).key] - ORDER[status(b).key]) || (b.created - a.created));
+  if (!list.length) { A.setHTML($chains, `<p class="empty">Nothing yet. Make one above.</p>`); return; }
+  if (!$chains.querySelector(".chain")) { $chains.innerHTML = ""; delete $chains.dataset.html; }
+  const want = list.map(c => "ch-" + c.chain_id);
+  for (const el of [...$chains.children]) if (!want.includes(el.id)) el.remove();
+  let prev = null;
+  for (const c of list) {
+    let el = document.getElementById("ch-" + c.chain_id);
+    if (!el) { el = document.createElement("section"); el.id = "ch-" + c.chain_id; }
+    el.className = "panel chain s-" + status(c).key;
+    // a node that is already in the right place is never moved (moving a <video> would reset it)
+    const next = prev ? prev.nextElementSibling : $chains.firstElementChild;
+    if (el !== next) $chains.insertBefore(el, next);
+    if (A.setHTML(el, renderChain(c))) {
+      const ta = el.querySelector(".decide .note");
+      if (ta) ta.value = drafts.get(Number(el.querySelector(".decide").dataset.aid)) || "";
+    }
+    prev = el;
+  }
+}
+
+const whenText = c => c.scheduled_at ? "not before " + new Date(c.scheduled_at).toLocaleString() : "as soon as the line is free";
+
+function paintQueue(q) {
+  queueRows = q.queue;
+  A.setHTML($qnote, q.queue.length
+    ? `One reel at a time, highest priority first, then the oldest. ${q.active} running, ${q.waiting} of ${q.max_waiting} allowed waiting for you. ` +
+      (q.blocker ? "Not starting now: " + A.esc(q.blocker) + "." : "The next due one starts on the next runner pass.")
+    : "");
+  A.setHTML($queue, q.queue.length ? q.queue.map((c, i) => `<div class="qrow" data-cid="${A.esc(c.chain_id)}">
+      <span class="qpos">${i + 1}</span>
+      <div class="qmain"><b title="${A.esc(c.brief || "")}">${A.esc((c.brief || "").trim().slice(0, 120))}</b>
+        <div class="t">${A.esc(c.mode)} &middot; ${A.esc(whenText(c))}${c.due ? " (due)" : ""} &middot; priority ${c.priority || 0}</div></div>
+      <span class="qbtns"><button class="btn" data-q="up" ${i === 0 ? "disabled" : ""} aria-label="Move up">Up</button>
+        <button class="btn" data-q="down" ${i === q.queue.length - 1 ? "disabled" : ""} aria-label="Move down">Down</button>
+        <button class="btn danger" data-q="cancel">Cancel</button></span></div>`).join("")
+    : `<p class="empty">The queue is empty. Choose "Add to queue" above to line reels up.</p>`);
+}
+
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  try {
+    const [list, q] = await Promise.all([A.get("/api/chains?detail=1&limit=30"), A.get("/api/queue")]);
+    paintQueue(q); paint(list);
+  }
+  catch (e) { toast("Could not load the inbox: " + e.message, true); }
+  busy = false;
+}
+
+$chains.addEventListener("input", e => {
+  const box = e.target.closest(".decide");
+  if (box && e.target.classList.contains("note")) drafts.set(Number(box.dataset.aid), e.target.value);
+});
+$chains.addEventListener("click", async e => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const box = b.closest(".decide"), aid = Number(box.dataset.aid), act = b.dataset.act;
+  const note = box.querySelector(".note").value.trim();
+  if (act === "send-back" && !note) { toast("Write a note first: say what the writer should change.", true); box.querySelector(".note").focus(); return; }
+  if (act === "reject" && !confirm("Reject this chain? It stops here.")) return;
+  box.querySelectorAll("button").forEach(x => x.disabled = true);
+  try {
+    await A.post("/api/approvals/" + aid, { decision: act, note });
+    drafts.delete(aid);
+    toast(act === "approve" ? "Approved." : act === "reject" ? "Rejected." : "Sent back to the writer.");
+  } catch (err) { toast(err.message, true); }
+  busy = false;
+  refresh();
+});
+
+$queue.addEventListener("click", async e => {
+  const b = e.target.closest("button[data-q]");
+  if (!b) return;
+  const cid = b.closest(".qrow").dataset.cid, i = queueRows.findIndex(c => c.chain_id === cid), act = b.dataset.q;
+  try {
+    if (act === "cancel") {
+      if (!confirm("Remove this brief from the queue?")) return;
+      await A.post("/api/queue/" + encodeURIComponent(cid) + "/cancel", {});
+      toast("Removed from the queue.");
+    } else {
+      const other = queueRows[act === "up" ? i - 1 : i + 1];
+      if (!other) return;
+      // up: just above its neighbour; down: just below it (ties are broken by age, so one step past the neighbour is enough)
+      await A.post("/api/queue/" + encodeURIComponent(cid) + "/priority", { priority: (other.priority || 0) + (act === "up" ? 1 : -1) });
+    }
+  } catch (err) { toast(err.message, true); }
+  busy = false;
+  refresh();
+});
+
+document.querySelector("#makeform").elements.when.addEventListener("change", e => {
+  const q = e.target.value === "queue";
+  document.querySelector("#queueopts").hidden = !q;
+  document.querySelector("#makeform button[type=submit]").textContent = q ? "Add to queue" : "Make it";
+});
+
+document.querySelector("#makeform").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, el = f.elements, msg = document.querySelector("#makemsg"), btn = f.querySelector("button");
+  const links = el.links.value.split("\n").map(s => s.trim()).filter(Boolean);
+  const queue = el.when.value === "queue";
+  const body = { mode: el.mode.value, brief: el.brief.value, links };
+  if (queue) {
+    body.queue = true;
+    body.priority = parseInt(el.priority.value || "0", 10) || 0;
+    if (el.at.value) {
+      const d = new Date(el.at.value);       // the field is local time; the server wants UTC
+      if (isNaN(d)) { msg.className = "msg bad"; msg.textContent = "that date and time is not valid"; return; }
+      body.at = d.toISOString().slice(0, 19) + "Z";
+    }
+  }
+  btn.disabled = true; msg.className = "msg"; msg.textContent = queue ? "queueing..." : "starting...";
+  try {
+    const j = await A.post("/api/chains", body);
+    msg.className = "msg ok"; msg.textContent = (queue ? "queued " : "started ") + j.chain.chain_id + " (runner: " + j.runner + ")";
+    el.brief.value = ""; el.links.value = ""; el.at.value = "";
+    busy = false; await refresh();
+  } catch (err) { msg.className = "msg bad"; msg.textContent = err.message; }
+  btn.disabled = false;
+});
+
+(async () => {
+  A.header("Inbox");
+  await A.loadRoster();
+  A.sidebar(null);
+  const last = await A.get("/api/events?limit=1");
+  A.live(last.length ? last[0].id : 0, () => {});      // the header's live dot only; the list polls
+  await refresh();
+  if (location.hash === "#make") document.querySelector("#make").scrollIntoView();
+  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+})();
+</script>
+</body>
+</html>

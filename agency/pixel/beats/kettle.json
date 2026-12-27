@@ -1,0 +1,19 @@
+{
+  "reel": "kettle",
+  "title": "Kettle on a mountain",
+  "dur": 33.0,
+  "bpm": 120,
+  "sources": [
+    "Boiling point falls about 1 C per 300 m of altitude (pressure falls with height). Typical values: 100 C at sea level, ~97 C at 1,000 m, ~93 C at 2,000 m, ~83 C at 5,000 m, ~70-71 C on the summit of Everest (8,849 m). Standard physical-chemistry reference tables and mountaineering physiology texts.",
+    "Egg white proteins set between roughly 60 and 80 C and yolk near 65-70 C, but at ~70 C they firm up very slowly, so a boiled egg stays soft for a long time. Tea steeped at ~70 C extracts less and tastes weak (black tea is normally brewed at 95-100 C). The reel claims only 'weak' and 'stay soft', not a number of minutes."
+  ],
+  "beats": [
+    {"t": 0.0, "caption": "WATER BOILS AT|*100°C.* RIGHT?", "cap_delay": 0.0, "expr": "happy", "level": 0, "alt": 0, "temp": 100, "sfx": "hook", "note": "hook: number in frame 1, reads with sound off"},
+    {"t": 3.5, "caption": "CLIMB, AND THE AIR|GETS *THINNER*", "cap_delay": 0.6, "expr": "determined", "level": 1, "alt": 1000, "temp": 97, "sfx": "step", "note": "setup; world scrolls up one step"},
+    {"t": 8.0, "caption": "AT *2,000 M* IT|BOILS AT 93°C", "cap_delay": 0.6, "expr": "curious", "level": 2, "alt": 2000, "temp": 93, "sfx": "step", "note": "escalation 1"},
+    {"t": 13.0, "caption": "AT 5,000 M,|ONLY *83°C*", "cap_delay": 0.6, "expr": "worried", "level": 3, "alt": 5000, "temp": 83, "sfx": "step", "note": "escalation 2"},
+    {"t": 18.0, "caption": "EVEREST: 8,849 M|BOILS AT ~*70°C*", "cap_delay": 0.6, "expr": "shocked", "level": 4, "alt": 8849, "temp": 70, "sfx": "step", "note": "escalation 3"},
+    {"t": 23.0, "caption": "TEA UP HERE IS *WEAK*|EGGS STAY SOFT", "cap_delay": 0.0, "expr": "sad", "level": 4, "alt": 8849, "temp": 70, "label2": "TEA AT", "payoff": true, "sfx": "payoff", "note": "payoff cut at 23 s"},
+    {"t": 28.0, "caption": "BOILING IS NOT HOT.|WOULD YOU *DRINK* IT?", "cap_delay": 0.0, "expr": "hopeful", "level": 4, "alt": 8849, "temp": 70, "label2": "TEA AT", "sfx": "ask", "note": "ending question"}
+  ]
+}

@@ -34,6 +34,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 from datetime import date
@@ -87,7 +88,10 @@ def download(url: str, dest: Path) -> tuple[Path, dict]:
     info_path = dest / "source.info.json"
     out = run([
         str(VENV_PY), "-m", "yt_dlp",
-        "-f", "mp4/bestvideo[ext=mp4]+bestaudio/best",
+        # Merged video+audio first. The old leading "mp4" matched a video-only
+        # DASH mp4 on YouTube (source.mp4 had no audio). Fallbacks cover sites
+        # that serve a single combined file.
+        "-f", "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b",
         "--merge-output-format", "mp4",
         "--write-info-json",
         "--no-warnings",
@@ -105,6 +109,13 @@ def download(url: str, dest: Path) -> tuple[Path, dict]:
         sys.exit("\nreelkit: no video file was produced. The log above is the reason.\n"
                  "Common causes: the post is private or login-walled, or the extractor\n"
                  "broke after a platform change (yt-dlp marks instagram:user BROKEN).")
+
+    # Same discipline for audio: check the file has an audio stream.
+    if not specs(videos[0])["has_audio"]:
+        print("\n" + "!" * 70 + "\nWARNING: the downloaded file has NO AUDIO STREAM "
+              f"({videos[0].name}).\n  Any sound analysis of it is meaningless. "
+              "Fetch audio separately (yt-dlp -f ba) or re-ingest.\n" + "!" * 70 + "\n",
+              file=sys.stderr)
 
     info = {}
     for cand in (info_path, dest / "source.info.json"):
@@ -132,6 +143,7 @@ def specs(video: Path) -> dict:
         "video_codec": v.get("codec_name"),
         "audio_codec": a.get("codec_name") if a else None,
         "has_audio": a is not None,
+        "audio": a is not None,
         "bitrate_kbps": round(int(d["format"].get("bit_rate", 0)) / 1000) or None,
         "vertical": bool(v.get("height") and v.get("width")
                          and v["height"] > v["width"]),
@@ -319,9 +331,23 @@ what the camera does, whether cuts land on the audio.*
 
 def write_report(dest: Path, url: str, note: str, sp: dict,
                  shot_list: list[dict], made: dict) -> None:
+    target = dest / "REVIEW.md"
+    if target.exists():
+        # Never clobber a filled-in review. Compare with a fresh template: if the
+        # existing file differs, write REVIEW.template.md instead.
+        fresh = _render_review(dest, url, note, sp, shot_list)
+        if target.read_text(encoding="utf-8") != fresh:
+            target = dest / "REVIEW.template.md"
+            print(f"  REVIEW.md exists and differs from the template: kept it, "
+                  f"wrote {target.name} instead")
+    target.write_text(_render_review(dest, url, note, sp, shot_list), encoding="utf-8")
+
+
+def _render_review(dest: Path, url: str, note: str, sp: dict,
+                   shot_list: list[dict]) -> str:
     durs = sorted(s["duration"] for s in shot_list) or [0.0]
-    median = durs[len(durs) // 2]
-    (dest / "REVIEW.md").write_text(REVIEW.format(
+    median = round(statistics.median(durs), 3)  # mean of the two middle values when even
+    return (REVIEW.format(
         slug=dest.name, today=date.today().isoformat(), url=url or "(local file)",
         note=note or "—",
         w=sp["width"], h=sp["height"],
@@ -330,7 +356,7 @@ def write_report(dest: Path, url: str, note: str, sp: dict,
         audio=sp["audio_codec"] or "NONE",
         nshots=len(shot_list), median=median,
         shortest=min(durs), longest=max(durs),
-    ), encoding="utf-8")
+    ))
 
 
 def report(dest: Path, url: str, note: str, video: Path) -> None:
@@ -350,7 +376,7 @@ def report(dest: Path, url: str, note: str, video: Path) -> None:
     print(f"\nreelkit -> {dest}")
     print(f"  {sp['width']}x{sp['height']} @ {sp['fps']}fps, {sp['duration_s']}s, "
           f"audio={sp['audio_codec'] or 'NONE'}")
-    print(f"  {len(shot_list)} shots | median {durs[len(durs)//2]}s | "
+    print(f"  {len(shot_list)} shots | median {round(statistics.median(durs), 3)}s | "
           f"shortest {min(durs)}s | longest {max(durs)}s")
     print(f"  frames: {len(made['hook'])} hook, {len(made['shots'])} shot, "
           f"{len(made['timeline'])} timeline")
