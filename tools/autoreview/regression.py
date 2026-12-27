@@ -188,7 +188,8 @@ def m1(path):
     shots = [s for r in grade_reports(path) for s in r["shots"] if s["m1_p95"] is not None]
     if not shots: return NA("no shot long enough")
     bad = [s for s in shots if s["m1_warn"]]
-    v = f"{len(bad)}/{len(shots)} shots over the bar, worst p95 {max(s['m1_p95'] for s in shots):.2f}"
+    v = (f"{len(bad)}/{len(shots)} shots over the bar, worst p95 {max(s['m1_p95'] for s in shots):.2f}, "
+         f"worst 2 s window {max(s['m1_window_p95'] or 0 for s in shots):.2f}")
     return {"verdict": "warn" if bad else "pass", "value": v}
 
 

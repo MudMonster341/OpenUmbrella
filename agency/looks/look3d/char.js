@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { hex } from './materials.js';
 import { addSticker } from './extras.js';
+import { smooth } from './anim.js';
 
 export function shadowed(o) { o.traverse((m) => { if (m.isMesh && !m.userData.noShadow) { m.castShadow = true; m.receiveShadow = true; } }); return o; }
 export const mesh = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); return o; };
@@ -38,18 +39,28 @@ export function latheSurface(profile) {
     const ny = -dr, l = Math.hypot(1, ny);
     out.set(Math.sin(a) * (r + d / l), v + d * ny / l, Math.cos(a) * (r + d / l)); return out; };
 }
-export const planeSurface = (z) => (u, v, d, out) => out.set(u, v, z + d);
+// A pillow: superellipse of exponent 3 seen from the front, a true ellipse in depth, so the normals never stop turning
+// (a boxy depth has near-constant normals and draws straight tone edges, ERR-0033).
+const PW = 0.975, PH = 0.695, PC = 0.575, PY = 0.855;
+function pillowNormal(x, y, z, out) { const X = x / PW, Y = (y - PY) / PH, Z = z / PC, r = Math.cbrt(Math.abs(X * X * X) + Math.abs(Y * Y * Y)) || 1;
+  return out.set(X * Math.abs(X) / r / PW, Y * Math.abs(Y) / r / PH, Z / PC).normalize(); }
+const pillowZ = (x, y) => { const r = Math.cbrt(Math.abs((x / PW) ** 3) + Math.abs(((y - PY) / PH) ** 3)); return PC * Math.sqrt(Math.max(0, 1 - r * r)); };
+const pillowTop = (x, z) => { const r = Math.sqrt(1 - (z / PC) ** 2); return PY + PH * Math.cbrt(Math.max(0, r * r * r - Math.abs((x / PW) ** 3))); };
+const _n = new THREE.Vector3();
+export const pillowSurface = (u, v, d, out) => { const z = pillowZ(u, v); pillowNormal(u, v, z, _n); return out.set(u, v, z).addScaledVector(_n, d); };
+function pillowGeometry() {
+  const g = new THREE.SphereGeometry(1, 192, 128), p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv, q = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) { const X = p.getX(i), Y = p.getY(i), Z = p.getZ(i);
+    const F = Math.hypot(Math.cbrt(Math.abs(X * X * X) + Math.abs(Y * Y * Y)), Z);
+    const x = PW * X / F, y = PY + PH * Y / F, z = PC * Z / F; p.setXYZ(i, x, y, z); pillowNormal(x, y, z, q); n.setXYZ(i, q.x, q.y, q.z); uv.setXY(i, x * 0.8, (y - 0.6 * z) * 0.8); }
+  g.computeBoundingSphere(); return g;
+}
 
 function mapGeometry(g, surf, fn) { const p = g.attributes.position, v = new THREE.Vector3(), q = new THREE.Vector3();
   if (!g.userData.base) g.userData.base = Float32Array.from(p.array);
   const b = g.userData.base;
   for (let i = 0; i < p.count; i++) { v.set(b[i * 3], b[i * 3 + 1], b[i * 3 + 2]); const [u, vv, d] = fn(v); surf(u, vv, d, q); p.setXYZ(i, q.x, q.y, q.z); }
   p.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere(); return g; }
-
-// lids shade like the skin under them (body normals), so a closed eye is not a glued-on egg
-function skinNormals(g, surf, fn) { const b = g.userData.base, n = g.attributes.normal, v = new THREE.Vector3(), a = new THREE.Vector3(), c = new THREE.Vector3();
-  for (let i = 0; i < n.count; i++) { v.set(b[i * 3], b[i * 3 + 1], b[i * 3 + 2]); const [u, vv] = fn(v); surf(u, vv, 0, a); surf(u, vv, 0.05, c); c.sub(a).normalize(); n.setXYZ(i, c.x, c.y, c.z); }
-  n.needsUpdate = true; return g; }
 
 function unitSphere() { const g = new THREE.SphereGeometry(1, 72, 48); g.rotateX(Math.PI / 2);   // poles on the view axis
   g.setAttribute('eyeP', new THREE.Float32BufferAttribute(Float32Array.from(g.attributes.position.array), 3)); return g; }
@@ -83,88 +94,112 @@ function eyeMaterial(uni) {
   m.customProgramCacheKey = () => 'eye';
   return m;
 }
-// eyelid: a slightly larger shell, only visible above the upper lid line / below the lower one
-function lidMaterial(base, uni) {
-  const m = base.clone(); m.roughnessMap = null; m.normalMap = null; m.roughness = base.roughness * 0.85; m.side = THREE.FrontSide;
-  m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, uni);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 eyeP; varying vec3 vEye;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvEye = eyeP;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vEye; uniform float lidUp, lidUpC, lidLo, lidLoC;`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-      { float x2 = vEye.x*vEye.x;
-        float up = vEye.y - (lidUp + lidUpC*x2), lo = (lidLo + lidLoC*x2) - vEye.y;
-        if (up < 0.0 && lo < 0.0) discard;
-        float lash = max((1.0-smoothstep(0.07,0.11,up))*step(0.0,up), (1.0-smoothstep(0.02,0.05,lo))*step(0.0,lo)*0.35);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045,0.012,0.008), lash); }`);
-  };
-  m.customProgramCacheKey = () => 'lid';
-  return m;
+// an even line with tapered round ends, rebuilt on the surface when its key changes
+function strokeGeometry(surf, pts, r0, end = 0.55) {
+  const q = new THREE.Vector3(); const c = new THREE.CatmullRomCurve3(pts.map(([u, v, d]) => surf(u, v, d, q).clone()), false, 'centripetal');
+  const rad = (t) => r0 * (end + (1 - end) * Math.sin(Math.min(1, Math.min(t, 1 - t) / 0.3) * Math.PI / 2));
+  const tube = taperTube(c, rad, null, 64, 16).geometry;
+  const caps = [0, 1].map((t) => { const s = new THREE.SphereGeometry(r0 * end, 16, 12); const p = c.getPointAt(t); s.translate(p.x, p.y, p.z); return s; });
+  return merge([tube, ...caps]);
+}
+const span = (n, fn) => Array.from({ length: n + 1 }, (_, i) => fn(i / n * 2 - 1));
+// filled patch between two curves v0(a) <= v1(a), a in [-1, 1]
+function patch(o, surf, w, v0, v1, d) {
+  if (!o.userData.flat) { o.geometry.dispose(); o.geometry = new THREE.PlaneGeometry(2, 2, 40, 6); o.userData.flat = true; }
+  mapGeometry(o.geometry, surf, (p) => { const a = p.x, lo = v0(a), hi = v1(a); return [a * w, lo + (hi - lo) * (p.y * 0.5 + 0.5), d]; });
+}
+
+// The open eye is one patch whose outline IS the lid edge: two curves that always share their end points and leave them
+// vertically, so it is a closed smooth oval at every lid position, and the lash is a stroke on that same curve.
+const eyeDome = (x, y) => 0.04 * Math.sqrt(Math.max(0, 1 - x * x - y * y));
+function eyeShape({ c, hp, ht, lift }) {
+  const meet = -0.2 + 0.34 * hp, arc = 0.34 - 0.88 * hp;               // closing bends towards a sleepy U or a happy arch
+  // bend late: half-way is a squeezed oval, never a flat lid
+  const mid = (x) => c * meet + c ** 4 * arc * x * x, R = (x) => Math.sqrt(Math.max(0, 1 - x * x));
+  return { top: (x) => mid(x) + (1 - c) * R(x) * ht, bot: (x) => mid(x) - (1 - c) * (R(x) - lift * (1 - x * x) ** 2) };
+}
+function eyeBall(surf, mat, cx, cy, rx, ry) {
+  const g = new THREE.PlaneGeometry(2, 2, 72, 32); g.setAttribute('eyeP', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
+  const base = Float32Array.from(g.attributes.position.array), q = new THREE.Vector3(), n0 = new THREE.Vector3(), n1 = new THREE.Vector3();
+  g.userData.shape = ({ top, bot }) => { const p = g.attributes.position, e = g.attributes.eyeP, n = g.attributes.normal;
+    for (let i = 0; i < p.count; i++) { const x = Math.sin(base[i * 3] * Math.PI / 2), lo = bot(x), y = lo + (top(x) - lo) * (base[i * 3 + 1] * 0.5 + 0.5);
+      const u = cx + x * rx, v = cy + y * ry; surf(u, v, 0.008 + eyeDome(x, y), q); p.setXYZ(i, q.x, q.y, q.z); e.setXYZ(i, x, y, 0.1 + eyeDome(x, y));
+      surf(u, v, 0, n0); surf(u, v, 0.05, n1); n1.sub(n0).normalize(); n1.x += 0.45 * x; n1.y += 0.45 * y; n1.normalize(); n.setXYZ(i, n1.x, n1.y, n1.z); }
+    p.needsUpdate = e.needsUpdate = n.needsUpdate = true; };
+  return new THREE.Mesh(g, mat);
 }
 
 export function makeFace(cfg, M) {
-  const { surf, eyeX, eyeY, rx, ry, mouthY, mouthW, browY, skin, sleeper } = cfg;
+  const { surf, eyeX, eyeY, rx, ry, mouthY, mouthW, browY, sleeper } = cfg;
   const g = new THREE.Group(); const eyes = [];
+  // matte face ink: a full specular lobe greyed the lines wherever they crossed a highlight
+  const ink = new THREE.MeshPhysicalMaterial({ color: M.ink.color, roughness: 0.6, specularIntensity: 0.25 });
+  const add = (o) => { o.userData.noShadow = true; o.receiveShadow = true; o.frustumCulled = false; o.key = ''; g.add(o); return o; };
+  const part = (mat, geo = new THREE.BufferGeometry()) => add(new THREE.Mesh(geo, mat));
+  const setStroke = (o, key, pts, r0, end) => { if (o.key === key) return; o.key = key; o.geometry.dispose(); o.geometry = strokeGeometry(surf, pts(), r0, end); };
   for (const side of [-1, 1]) {
-    const uni = { gaze: { value: new THREE.Vector2() }, irisR: { value: 0.86 }, aspect: { value: ry / rx },
-      lidUp: { value: 1.2 }, lidUpC: { value: -0.16 }, lidLo: { value: -1.3 }, lidLoC: { value: 0 } };
-    const at = (s, depth, sink) => (p) => [side * eyeX + p.x * rx * s, eyeY + p.y * ry * s, p.z * depth - sink];
-    if (!sleeper) {
-      const ball = mesh(mapGeometry(unitSphere(), surf, at(1, 0.072, 0.022)), eyeMaterial(uni)); ball.userData.noShadow = true; ball.receiveShadow = true; g.add(ball);
-      const rim = mesh(mapGeometry(unitSphere(), surf, at(1.045, 0.040, 0.026)), M.ink); rim.userData.noShadow = true; rim.receiveShadow = true; g.add(rim);
-    }
-    const lidAt = at(sleeper ? 1.0 : 1.13, sleeper ? 0.045 : 0.085, 0.02);
-    const lid = mesh(skinNormals(mapGeometry(unitSphere(), surf, lidAt), surf, lidAt), lidMaterial(skin, uni));
-    lid.userData.noShadow = true; lid.receiveShadow = true; g.add(lid);
-    eyes.push({ uni, side });
+    const uni = { gaze: { value: new THREE.Vector2() }, irisR: { value: 0.86 }, aspect: { value: ry / rx } };
+    const eye = { uni, side, lash: part(ink) };
+    if (!sleeper) { eye.ball = add(eyeBall(surf, eyeMaterial(uni), side * eyeX, eyeY, rx, ry)); eye.rim = part(ink); }
+    eyes.push(eye);
   }
-  // brows and mouth: tubes rebuilt on the surface when their parameters change
-  const stroke = (mat) => { const o = new THREE.Mesh(new THREE.BufferGeometry(), mat); o.userData.noShadow = true; o.receiveShadow = true; o.key = ''; g.add(o); return o; };
-  const setStroke = (o, key, pts, r0, taper) => {
-    if (o.key === key) return; o.key = key; o.geometry.dispose();
-    const q = new THREE.Vector3(); const c = new THREE.CatmullRomCurve3(pts.map(([u, v, d]) => surf(u, v, d, q).clone()));
-    const parts = taperTube(c, (t) => r0 * (taper + (1 - taper) * Math.sin(Math.PI * (0.06 + 0.88 * t))), mat0, 32, 12).geometry;
-    // round end caps
-    const caps = [0, 1].map((t) => { const s = new THREE.SphereGeometry(r0 * (taper + (1 - taper) * Math.sin(Math.PI * 0.06)), 12, 10); const p = c.getPointAt(t); s.translate(p.x, p.y, p.z); return s; });
-    o.geometry = merge([parts, ...caps]);
-  };
-  const mat0 = M.ink;
-  const browL = stroke(M.ink), browR = stroke(M.ink), mouth = stroke(M.ink);
-  const tongue = mesh(unitSphere(), M.mouthIn); tongue.userData.noShadow = true; tongue.receiveShadow = true; g.add(tongue);
-  // blush
-  const bm = new THREE.MeshBasicMaterial({ color: hex('#ff4f66'), transparent: true, depthWrite: false, opacity: 0.34, alphaMap: radialAlpha() });
-  for (const side of [-1, 1]) { const c = new THREE.PlaneGeometry(2, 2, 16, 12);
-    const o = mesh(mapGeometry(c, surf, (p) => [side * (eyeX + rx * 1.05) + p.x * rx * 0.95, eyeY - ry * 1.12 + p.y * ry * 0.48, 0.006]), bm); o.userData.noShadow = true; g.add(o); }
+  const browL = part(ink), browR = part(ink), mouth = part(ink), lip = part(ink);
+  // a little self-light so the red of an open mouth still reads on the shaded side of the body
+  const red = (col, k) => new THREE.MeshStandardMaterial({ color: hex(col), roughness: 0.6, emissive: hex(col), emissiveIntensity: k });
+  const inner = part(red('#6e1a18', 0.18)), tongue = part(red('#e4606c', 0.16));
+  // blush: lit like the skin; the one on the shaded side gets more self-light so the two read as a pair
+  for (const side of [-1, 1]) { const lit = side < 0;
+    const bm = new THREE.MeshLambertMaterial({ color: hex(lit ? '#ff2f52' : '#ff4a62'), transparent: true, depthWrite: false, opacity: lit ? 0.46 : 0.54, emissive: hex(lit ? '#ff2f52' : '#ff4a62'), emissiveIntensity: (sleeper ? 0.2 : 0.05) + (lit ? 0 : 0.16), alphaMap: radialAlpha() });
+    part(bm, mapGeometry(new THREE.PlaneGeometry(2, 2, 32, 24), surf, (p) => [side * (eyeX + rx * 1.15) + p.x * rx * 1.1, eyeY - ry * 1.42 + p.y * ry * 0.66, 0.006])); }
 
   g.pose = (P) => {
-    const happy = P.happy ?? 0, closed = sleeper ? 1 : Math.max(P.blink, happy), hp = happy / Math.max(closed, 1e-3), shut = Math.min(1, closed / 0.93);   // nearly shut counts as shut: a hair-thin gap flickers white ticks
-    for (const { uni, side } of eyes) {
+    const happy = P.happy ?? 0, closed = sleeper ? 1 : Math.max(P.blink, happy), hp = happy / Math.max(closed, 1e-3);
+    const k = smooth(0.2, 0.8, closed), c = k > 0.68 ? 1 : k;           // one in-between frame at most, and no near-shut slit with white specks
+    const b = P.brow ?? 0, pl = P.pleased ?? 0, sq = P.squint ?? 0;
+    for (const { uni, side, lash, ball, rim } of eyes) {
+      const cx = side * eyeX;
+      if (sleeper) {   // two clean symmetrical arcs
+        setStroke(lash, 'z', () => span(14, (a) => [cx + a * rx, eyeY - 0.012 - 0.062 * (1 - a * a), 0.015]), 0.020);
+        continue;
+      }
       uni.gaze.value.set(P.gazeX ?? 0, P.gazeY ?? 0);
-      if (sleeper) { uni.lidUp.value = -0.34; uni.lidUpC.value = 0.45; uni.lidLo.value = -0.34 + 0.001; uni.lidLoC.value = 0.45; continue; }
-      const open = 0.68 - 0.20 * (P.squint ?? 0) + 0.40 * (P.wide ?? 0) + 0.05 * (P.pleased ?? 0);
-      const meet = -0.18 + 0.30 * hp, arc = 0.30 - 0.78 * hp;          // happy eyes close as an upward arc
-      uni.lidUp.value = open + (meet - open) * shut; uni.lidUpC.value = -0.14 + (0.14 + arc) * shut;
-      const lo = -1.12 + 0.28 * (P.pleased ?? 0) + 0.22 * (P.squint ?? 0);
-      uni.lidLo.value = lo + (meet + 0.002 - lo) * shut; uni.lidLoC.value = -0.20 * (P.pleased ?? 0) * (1 - shut) + arc * shut;
+      const ht = 0.92 - 0.24 * sq + 0.14 * (P.wide ?? 0), lift = 0.04 * pl + 0.20 * sq;
+      const sh = eyeShape({ c, hp, ht, lift }), key = `${c.toFixed(4)}_${hp.toFixed(3)}_${ht.toFixed(3)}_${lift.toFixed(3)}`;
+      ball.visible = rim.visible = c < 0.999;
+      if (ball.visible && ball.key !== key) { ball.key = key; ball.geometry.userData.shape(sh); }
+      const edge = (f, extra) => () => span(32, (a) => { const x = Math.sin(a * Math.PI / 2), y = f(x); return [cx + x * rx, eyeY + y * ry, 0.014 + (1 - c) * eyeDome(x, y) + extra]; });
+      setStroke(lash, key, edge(sh.top, 0.002), 0.0165 + 0.0045 * c, 0.55);
+      if (rim.visible) setStroke(rim, key, edge(sh.bot, 0), 0.0075, 1);
     }
-    const b = P.brow ?? 0, k = b.toFixed(4);
+    // brows: clean parabolas; a = +1 is the outer end
+    const h = (sleeper ? 0.032 : 0.048) + 0.2 * b, tilt = (sleeper ? 0.012 : 0.008) - 0.04 * sq;
     for (const [o, side] of [[browL, -1], [browR, 1]]) {
-      const x = side * eyeX, y = browY + b;
-      setStroke(o, k, [[x - 0.12 * side, y - 0.012 - b * 0.15, 0.02], [x, y + 0.035 + b * 0.25, 0.026], [x + 0.12 * side, y - 0.005, 0.02]], sleeper ? 0.022 : 0.030, 0.45);
+      setStroke(o, `${b.toFixed(4)}_${sq.toFixed(3)}`, () => span(10, (a) => [side * (eyeX + a * (sleeper ? 0.115 : 0.125)), browY + b + h * (0.6 - a * a) - tilt * a, 0.022]), sleeper ? 0.022 : 0.029);
     }
     const sm = P.smile ?? 0.5, op = P.mouthOpen ?? 0;
     if (sleeper) {
-      const rr = 0.028 + 0.022 * P.mouth;
-      tongue.visible = true; mouth.visible = false;
-      mapGeometry(tongue.geometry, surf, (p) => [p.x * rr * 1.1, mouthY + p.y * rr * 1.25, p.z * 0.02]);
+      // a small round sleeping mouth that breathes
+      const rr = 0.032 + 0.020 * P.mouth, k = rr.toFixed(4), half = (a) => rr * 1.15 * Math.sqrt(Math.max(0, 1 - a * a));
+      mouth.visible = false; tongue.visible = false;
+      patch(inner, surf, rr, (a) => mouthY - half(a), (a) => mouthY + half(a), 0.008);
+      setStroke(lip, k, () => span(24, (a) => { const q = a * Math.PI + Math.PI / 2; return [Math.cos(q) * rr, mouthY + Math.sin(q) * rr * 1.15, 0.010]; }), 0.013);
       return;
     }
-    const w = mouthW * (1 - 0.25 * op), dip = 0.035 + 0.075 * sm;
-    setStroke(mouth, `${sm.toFixed(3)}_${op.toFixed(3)}`, [-1, -0.6, -0.2, 0.2, 0.6, 1].map((a) => [a * w, mouthY + dip * (a * a - 0.55) - op * 0.012 * (1 - a * a), 0.014]), 0.026, 0.6);
-    tongue.visible = op > 0.03;
-    if (tongue.visible) mapGeometry(tongue.geometry, surf, (p) => { const uu = p.x * w * 0.72; const a = uu / w;
-      const lip = mouthY + dip * (a * a - 0.55); const h = op * 0.17 * Math.sqrt(Math.max(0, 1 - p.x * p.x));
-      return [uu, lip - h * 0.5 + p.y * h * 0.5, p.z * 0.02 - 0.004]; });
+    // open = a rounded D: gently curved top, round belly, thin lip line all round
+    const o = smooth(0.05, 0.14, op), w = mouthW * (1 + 0.22 * pl * (1 - 0.5 * o) - o * (0.04 + 0.22 * op * (1 - pl)));
+    const dip = (0.030 + 0.070 * sm) * (1 - 0.45 * o), deep = o * (0.075 + 0.11 * op);
+    const top = (a) => mouthY + dip * (a * a - 0.55) + 0.02 * o;
+    const bot = (a) => top(a) - deep * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(a), 2.2)), 0.6);
+    const key = `${sm.toFixed(3)}_${op.toFixed(3)}_${pl.toFixed(3)}`, r = 0.023 - 0.010 * o;
+    const along = (f) => () => span(32, (a) => { const x = Math.sin(a * Math.PI / 2); return [x * w, f(x), 0.017]; });
+    setStroke(mouth, key, along(top), r, 0.55 + 0.45 * o);
+    inner.visible = tongue.visible = lip.visible = o > 0;
+    if (o > 0) {
+      patch(inner, surf, w, bot, top, 0.009);
+      const tb = (a) => bot(a * 0.72) + 0.006;
+      patch(tongue, surf, w * 0.72, tb, (a) => tb(a) + Math.max(0, deep * 0.46 * Math.sqrt(Math.max(0, 1 - a * a)) - 0.004), 0.012);
+      setStroke(lip, key, along(bot), r, 1);
+    }
   };
   return g;
 }
@@ -259,21 +294,47 @@ export function makeBase(M) {
 // ---------------------------------------------------------------- the sleeping toaster
 export function makeSleeper(M, sticker) {
   const root = new THREE.Group(); root.matrixAutoUpdate = false;
-  const W = 1.95, H = 1.55, D = 1.15;
-  root.add(rbox(W * 0.94, 0.16, D * 0.94, 0.07, M.black, 0, 0.09, 0));
-  const body = rbox(W, H - 0.16, D, 0.42, M.butter, 0, 0.16 + (H - 0.16) / 2, 0, 12); root.add(body);
-  if (sticker) { root.matrix.identity(); const n = new THREE.Vector3(-0.45, 0.45, 0.77).normalize();   // upper left front corner
-    addSticker(root, body, new THREE.Vector3(-W / 2 + 0.30, H - 0.29, D / 2 - 0.13), n, 0.36); }
-  for (const s of [-1, 1]) { root.add(rbox(1.25, 0.05, 0.19, 0.024, M.steel, 0, H - 0.0, s * 0.22)); root.add(rbox(1.12, 0.04, 0.10, 0.018, M.ink, 0, H + 0.018, s * 0.22)); }
-  root.add(rbox(0.07, 0.45, 0.16, 0.03, M.black, -W / 2 - 0.005, 0.80, 0));
-  root.add(rbox(0.2, 0.11, 0.24, 0.045, M.steel, -W / 2 - 0.09, 0.98, 0));
-  const knob = mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 40).rotateX(Math.PI / 2), M.steel, 0.55, 0.40, D / 2 + 0.02); root.add(knob);
-  const face = makeFace({ surf: planeSurface(D / 2 - 0.004), eyeX: 0.36, eyeY: 0.93, rx: 0.17, ry: 0.19, mouthY: 0.58, mouthW: 0.14, browY: 1.20, skin: M.butter, sleeper: true }, M);
-  root.add(face);   // centred: an eye over the rounded corner got a dark flat-lid bite out of the lit side
+  // one low rounded plinth; the body is set down into it
+  const foot = lathe([[0.0, 0.0], [0.93, 0.0], [0.99, 0.04], [1.0, 0.16], [0.97, 0.26], [0.90, 0.305], [0.0, 0.31]], M.black, 48, 96);
+  // squarish footprint like the body's own: under an oval one the belly bulged past the rim and left notches
+  const squarish = (o) => { const g = o.geometry.rotateY(Math.PI), p = g.attributes.position;   // turns the seam to the back
+    for (let j = 0; j < p.count; j++) { const x = p.getX(j), z = p.getZ(j), r = Math.hypot(x, z); if (r) { const k = r / Math.cbrt(Math.abs(x) ** 3 + Math.abs(z) ** 3); p.setXYZ(j, x * k * 0.85, p.getY(j), z * k * 0.53); } }
+    g.computeVertexNormals(); root.add(o); };
+  squarish(foot);
+  squarish(mesh(new THREE.TorusGeometry(0.995, 0.017, 12, 160).rotateX(Math.PI / 2).translate(0, 0.085, 0), M.steel));
+  const top = new THREE.Group(); top.position.y = -0.09; root.add(top);
+  // warm amber bounce from below and in front, in the material: a lamp bright enough to do it printed a dot on the kettle
+  const butter = M.butter.clone();
+  butter.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.30, 0.13, 0.015) * pow(clamp(dot(geometryNormal, vec3(0.34, -0.42, 0.84)) * 0.6 + 0.4, 0.0, 1.0), 1.5);`); };
+  butter.customProgramCacheKey = () => 'butter';
+  const body = mesh(pillowGeometry(), butter); top.add(body);
+  // smooth steel for the thin trim: the brushed maps broke its highlight into dots
+  const trim = M.steel.clone(); trim.normalMap = null; trim.roughnessMap = null; trim.roughness = 0.34;
+  if (sticker) { root.matrix.identity(); const pos = pillowSurface(-0.60, 1.21, 0, new THREE.Vector3());
+    const n = pillowNormal(pos.x, pos.y, pos.z, new THREE.Vector3()); pos.y += top.position.y; addSticker(root, body, pos, n, 0.33); }
+  const tube = (pts, r, m, n = 96) => top.add(taperTube(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal'), () => r, m, n, 16));
+  // slots follow the curved top
+  const L = 0.56, hw = 0.062, half = (x) => hw * Math.sqrt(Math.max(0, 1 - (Math.max(0, Math.abs(x) - (L - hw)) / hw) ** 2));
+  for (const s of [-1, 1]) {
+    const zc = s * 0.19;
+    const g = new THREE.PlaneGeometry(2 * L, 2, 80, 4).rotateX(-Math.PI / 2), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = zc + p.getZ(i) * half(x); p.setXYZ(i, x, pillowTop(x, z) + 0.008, z); }
+    g.computeVertexNormals(); top.add(mesh(g, M.ink));
+    const rim = [];
+    for (const q of [1, -1]) for (let i = 0; i <= 40; i++) { const x = q * L * Math.cos(Math.PI * i / 40), z = zc - q * half(x); rim.push([x, pillowTop(x, z) + 0.012, z]); }
+    rim.splice(41, 1); rim.pop(); rim.push(rim[0]);
+    tube(rim, 0.027, trim, 220);
+  }
+  // lever on the left side
+  const sideX = (y) => -PW * Math.cbrt(1 - Math.abs((y - PY) / PH) ** 3);
+  tube(Array.from({ length: 9 }, (_, i) => { const y = 0.66 + 0.40 * i / 8; return [sideX(y) - 0.018, y, 0.02]; }), 0.032, M.ink);
+  top.add(rbox(0.12, 0.11, 0.22, 0.045, M.steel, sideX(0.98) - 0.03, 0.98, 0.02));
+  const kp = pillowSurface(0.37, 0.57, 0.025, new THREE.Vector3()), knob = mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.08, 40).rotateX(Math.PI / 2), M.steel);
+  knob.position.copy(kp); knob.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), pillowNormal(kp.x, kp.y, kp.z, new THREE.Vector3())); top.add(knob);
+  const face = makeFace({ surf: pillowSurface, eyeX: 0.34, eyeY: 0.95, rx: 0.15, ry: 0.17, mouthY: 0.66, mouthW: 0.14, browY: 1.18, skin: M.butter, sleeper: true }, M);
+  top.add(face);
   shadowed(root);
-  // the front is nearly edge-on to the moon: the shadow-map test there is all-or-nothing and drew a hard rectangle across one
-  // lid. Unshadowed, the face falls off smoothly round the corner by its own shading, lids and body alike.
-  root.traverse((m) => { if (m.isMesh) m.receiveShadow = false; });
   root.pose = (P) => { footMatrix(root, -1.72, 0, -0.95, 0.20, P.s, P.lean, 0); face.pose(P); };
   return { root };
 }

@@ -13,7 +13,7 @@ function track(keys, t) {
   return keys[keys.length - 1][1];
 }
 
-export const T = { crouch: 1.6, low: 1.98, off: 2.08, land: 2.42, squash: 2.50 };
+export const T = { crouch: 1.6, low: 1.945, off: 2.08, land: 2.42, squash: 2.515 };
 export const HOP = 0.52;
 // a damped swing that starts `delay` seconds after the landing
 export function ring(t, delay, freq, decay) { const u = t - T.land - delay; return u > 0 ? Math.exp(-u * decay) * Math.sin(2 * Math.PI * freq * u) : 0; }
@@ -22,7 +22,7 @@ export function ring(t, delay, freq, decay) { const u = t - T.land - delay; retu
 function stretch(t) {
   let s;
   if (t < T.squash) s = track([
-    [T.crouch - 0.2, 1, 0], [T.crouch, 1.012, -0.05], [1.90, 0.862, -0.10], [T.low + 0.01, 0.855, 0.2],
+    [T.crouch - 0.2, 1, 0], [T.crouch, 1.012, -0.05], [1.865, 0.864, -0.10], [T.low, 0.855, 0.15],
     [T.off + 0.015, 1.142, 0.8], [2.16, 1.105, -0.8], [2.25, 1.0, -0.4], [2.34, 1.040, 0.5], [T.land, 1.062, -0.8], [T.squash, 0.815, 0]], t);
   else { const u = t - T.squash, k = 5.6, w = Math.PI * 2 * 2.3; s = 1 - 0.185 * Math.exp(-k * u) * (Math.cos(w * u) + (k / w) * Math.sin(w * u)); }
   // breathing, faded out around the hop
@@ -73,9 +73,9 @@ export function leadPose(t) {
     wide: bell(1.95, 2.08, 2.3, 2.45, t),
     squint: bell(1.68, 1.9, 1.96, 2.08, t) * 0.55,
     pleased,
-    brow: 0.04 * bell(1.55, 1.68, 1.76, 1.9, t) - 0.035 * bell(1.76, 1.94, 1.98, 2.08, t) + 0.075 * bell(2.02, 2.14, 2.35, 2.5, t) - 0.03 * bell(2.4, 2.5, 2.6, 2.85, t) + 0.028 * pleased + 0.045 * glanceEye,
-    smile: 0.55 + 0.45 * pleased - 0.35 * bell(1.7, 1.95, 2.0, 2.1, t),
-    mouthOpen: bell(2.04, 2.18, 2.34, 2.46, t) + 0.55 * smoother(3.05, 3.40, t) * (1 - 0.35 * smoother(3.9, 4.6, t)),
+    brow: 0.04 * bell(1.55, 1.68, 1.76, 1.9, t) - 0.035 * bell(1.76, 1.94, 1.98, 2.08, t) + 0.075 * bell(2.02, 2.14, 2.35, 2.5, t) - 0.03 * bell(2.4, 2.5, 2.6, 2.85, t) + 0.042 * pleased + 0.045 * glanceEye,
+    smile: 0.55 + 0.50 * pleased - 0.35 * bell(1.7, 1.95, 2.0, 2.1, t),
+    mouthOpen: bell(2.04, 2.18, 2.34, 2.46, t) + 0.55 * smoother(3.05, 3.40, t) * (1 - 0.12 * smoother(3.9, 4.6, t)),
     lidUp: sample(S.lid, t - 0.07) + 0.085 * Math.max(0, ring(t, 0.085, 3.4, 5.5)),
     lidTilt: ring(t, 0.07, 4.6, 4.2) * 0.14 + sample(S.lid, t - 0.09) * 0.5,
     handle: clamp(sample(S.handle, t - 0.085), -0.30, 0.30) + 0.20 * ring(t, 0.085, 2.8, 4.0),

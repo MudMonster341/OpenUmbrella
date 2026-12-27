@@ -14,7 +14,7 @@ export function chippedPaint(base) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLp = position; vHalf = halfSize; vW = (modelMatrix*vec4(position,1.0)).xyz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vLp, vHalf, vW; float chipMask;
-      float ph(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7)))*43758.5453); }
+      float ph(vec3 p){ p = fract(p*0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x+p.y)*p.z); }
       float pn(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
         return mix(mix(mix(ph(i),ph(i+vec3(1,0,0)),f.x), mix(ph(i+vec3(0,1,0)),ph(i+vec3(1,1,0)),f.x), f.y),
                    mix(mix(ph(i+vec3(0,0,1)),ph(i+vec3(1,0,1)),f.x), mix(ph(i+vec3(0,1,1)),ph(i+vec3(1,1,1)),f.x), f.y), f.z); }`)
@@ -24,12 +24,12 @@ export function chippedPaint(base) {
         float n = pn(vW*3.2)*0.70 + pn(vW*9.0)*0.23 + pn(vW*25.0)*0.07;
         float cx = min(abs(vW.x + 2.78), abs(vW.x + 0.62)), cy = min(abs(vW.y - 1.62), abs(vW.y - 4.55));
         float corner = 1.0 - smoothstep(0.15, 0.80, length(vec2(cx, cy))), sill = 1.0 - smoothstep(1.55, 1.70, vW.y);
-        float wear = max(corner, sill*0.8);
+        float wear = max(corner, sill*0.45);
         float v = n + wear*(0.30 + 0.12*(1.0 - smoothstep(0.0, 0.07, edge))) - 0.095;
         float aw = max(fwidth(v), 0.006);
         chipMask = smoothstep(0.700 - aw, 0.700 + aw, v);
-        float grain = pn(vec3(vW.x*60.0, vW.y*6.0, vW.z*60.0));
-        vec3 wood = mix(vec3(0.24,0.115,0.042), vec3(0.50,0.28,0.11), grain) * (0.55 + 0.45*smoothstep(0.700, 0.735, v));
+        float grain = pn(vW * (vHalf.x > vHalf.y ? vec3(5.0, 55.0, 55.0) : vec3(55.0, 5.0, 55.0)));   // runs along the piece
+        vec3 wood = mix(vec3(0.14,0.070,0.032), vec3(0.33,0.19,0.085), grain) * (0.55 + 0.45*smoothstep(0.700, 0.735, v));
         float lip = smoothstep(0.645, 0.690, v)*(1.0-chipMask);   // pale raised paint edge round each chip
         diffuseColor.rgb = mix(diffuseColor.rgb*(1.0 + 0.55*lip), wood, chipMask); }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.8, chipMask);`);
@@ -115,4 +115,35 @@ export function nosing(material, chipped, z0, r, x0 = -5, x1 = 5) {
   for (let i = 0; i < nx; i++) for (let j = 0; j < na; j++) { const a = i * (na + 1) + j, b = a + na + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
   return new THREE.Mesh(g, material);
+}
+
+// ---- moonlight in the air: soft additive sheets between the window and the lead, depth-tested so things stand in front of
+// the beam, with dust adrift in it. Pure function of t.
+export function moonBeam(win) {
+  const g = new THREE.Group(), C = new THREE.Vector2(win.x0 + 1.05, win.y1 - 0.95), D = new THREE.Vector2(0.88, -0.475);
+  const col = new THREE.Color(0.30, 0.50, 1.0), Z = [-1.95, -1.78, -1.60];
+  const sheetMat = (k, seed) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { C: { value: C }, D: { value: D }, col: { value: col }, k: { value: k }, t: { value: 0 }, seed: { value: seed } },
+    vertexShader: `varying vec2 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.0); vW = w.xy; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `varying vec2 vW; uniform vec2 C, D; uniform vec3 col; uniform float k, t, seed;
+      float g(float x, float s){ return exp(-x*x/(s*s)); }
+      void main(){ vec2 q = vW - C; float along = dot(q, D), w = 0.40 + 0.12*max(along, 0.0), a = dot(q, vec2(-D.y, D.x))/w;
+        float rays = g(a - 0.52, 0.27) + 0.85*g(a + 0.42, 0.30) + 0.16*g(a, 1.1);
+        rays *= 1.0 + 0.10*sin(a*7.0 + seed + t*0.55)*sin(a*3.1 - seed*2.0 - t*0.31);
+        float f = smoothstep(-0.35, 0.75, along)*(1.0 - smoothstep(1.9, 4.3, along))*smoothstep(0.15, 1.1, vW.y);
+        gl_FragColor = vec4(col*rays*f*k, 1.0); }` });
+  const sheets = Z.map((z, i) => { const m = mesh(new THREE.PlaneGeometry(6.5, 5.0), sheetMat(0.062, i * 2.1), 0.0, 2.2, z); m.userData.noShadow = true; g.add(m); return m; });
+  const R = rng(77), dot = new THREE.PlaneGeometry(1, 1);
+  const moteMat = (a) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { k: { value: a } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec2 vUv; uniform float k; void main(){ gl_FragColor = vec4(vec3(0.55,0.72,1.0)*k*(1.0 - smoothstep(0.10, 1.0, length(vUv*2.0 - 1.0))), 1.0); }` });
+  const motes = Array.from({ length: 55 }, () => { const s = 0.35 + R() * 2.7, a = (R() * 2 - 1) * 0.8 * (0.40 + 0.12 * s);
+    const m = mesh(dot, moteMat(0.07 + 0.40 * R() * R() * R()), C.x + D.x * s - D.y * a, C.y + D.y * s + D.x * a, -1.9 + R() * 0.75);
+    m.scale.setScalar(0.018 + 0.030 * R()); m.userData.noShadow = true; g.add(m);
+    return { m, x: m.position.x, y: m.position.y, p: R() * 6.3, q: R() * 6.3, v: 0.015 + 0.04 * R() }; });
+  g.update = (t) => {
+    for (const s of sheets) s.material.uniforms.t.value = t;
+    for (const o of motes) o.m.position.set(o.x + 0.045 * Math.sin(t * 0.7 + o.p) + 0.02 * t * (o.p - 3) / 3, o.y - o.v * t + 0.03 * Math.sin(t * 0.9 + o.q), o.m.position.z);
+  };
+  return g;
 }

@@ -7,7 +7,7 @@ import { makeSteam } from './steam.js';
 import { makePost } from './post.js';
 import { leadPose, sleeperPose, cameraPose } from './anim.js';
 
-const FPS = 30, tipNow = new THREE.Vector3();
+let FPS = 30; const tipNow = new THREE.Vector3();
 const KEY_DIR = new THREE.Vector3(-0.82, 0.53, 0.22).normalize();
 let renderer, scene, camera, post, lead, base, sleeper, set, steam, key, sky, ledLight, clockLight, fog, SAMPLES, cfg, W, H;
 
@@ -16,10 +16,10 @@ const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i
 function sampleSet(n) {
   const perm = (seed) => { const R = rng(seed), a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const disk = (k, rot) => { const r = Math.sqrt((k + 0.5) / n), a = k * 2.399963 + rot; return [r * Math.cos(a), r * Math.sin(a)]; };
-  const pk = perm(101), ps = perm(202), pt = perm(303), pl = perm(404);
+  const pk = perm(101), ps = perm(202), pt = perm(303), pl = perm(404), pq = perm(505);
   // pixel filter: a tent about 1.6 px wide, sampled by warping the Halton points
   const tent = (u) => 0.8 * (u < 0.5 ? Math.sqrt(2 * u) - 1 : 1 - Math.sqrt(2 - 2 * u));
-  return [...Array(n).keys()].map((i) => ({ aa: [tent(halton(i + 1, 2)), tent(halton(i + 1, 3))], key: disk(pk[i], 0.7), sky: ps[i], time: (pt[i] + 0.5) / n - 0.5, lens: disk(pl[i], 2.1) }));
+  return [...Array(n).keys()].map((i) => ({ aa: [tent(halton(i + 1, 2)), tent(halton(i + 1, 3))], key: disk(pk[i], 0.7), sky: ps[i], time: (pt[i] + 0.5) / n - 0.5, lens: disk(pl[i], 2.1), quad: [pq[i] % 2, (pq[i] >> 1) % 2] }));
 }
 
 // cosine-weighted directions around an axis tilted towards the camera
@@ -43,12 +43,12 @@ function makeEnv() {
 }
 
 window.__init = async (c) => {
-  cfg = c; const off = new Set(c.off || []); if (!(c.on || []).includes('caustics')) off.add('caustics'); if (!(c.on || []).includes('glass')) off.add('glass');   // faked caustic read as a pale disc: off unless asked for
+  cfg = c; FPS = c.fps || 30; const off = new Set(c.off || []); if (!(c.on || []).includes('caustics')) off.add('caustics'); if (!(c.on || []).includes('glass')) off.add('glass');   // faked caustic read as a pale disc: off unless asked for
   W = Math.round(1080 * c.scale); H = Math.round(1920 * c.scale);
   const fullW = W, fullH = H; if (c.crop) { W = c.crop[2]; H = c.crop[3]; }
   renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(1); renderer.setSize(W, H); document.body.appendChild(renderer.domElement);
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
   scene = new THREE.Scene(); scene.background = new THREE.Color(0.006, 0.009, 0.022);
   if (!off.has('haze')) scene.fog = new THREE.Fog(new THREE.Color(0.030, 0.055, 0.125), 20.8, 36);
   const M = buildMaterials(!off.has('noise'));
@@ -61,8 +61,8 @@ window.__init = async (c) => {
   const shadowLight = (color, intensity, size, map, on) => { const l = new THREE.DirectionalLight(color, intensity); l.castShadow = on;
     l.shadow.mapSize.set(map, map); const s = l.shadow.camera; s.left = -size; s.right = size; s.top = size; s.bottom = -size; s.near = 4; s.far = 45;
     l.shadow.bias = -0.0005; l.shadow.normalBias = 0.045; l.shadow.radius = 1.6; l.target.position.set(0, 1.6, 0.6); scene.add(l, l.target); return l; };
-  key = shadowLight(new THREE.Color(0.62, 0.78, 1.0), 6.2, 7.0, 2048, !off.has('key_shadow'));
-  sky = shadowLight(new THREE.Color(0.30, 0.45, 0.95), 1.15, 7.0, 1024, !off.has('ao'));
+  key = shadowLight(new THREE.Color(0.62, 0.78, 1.0), 6.2, 6.4, 4096, !off.has('key_shadow'));
+  sky = shadowLight(new THREE.Color(0.30, 0.45, 0.95), 1.15, 6.4, 2048, !off.has('ao'));
   sky.shadow.normalBias = 0.07; scene.add(makeGobo(KEY_DIR, key));
   scene.add(new THREE.HemisphereLight(new THREE.Color(0.11, 0.17, 0.36), new THREE.Color(0.11, 0.062, 0.055), 1.0));
   const rim = new THREE.DirectionalLight(new THREE.Color(0.36, 0.62, 1.0), 4.6); rim.position.set(6, 5, -7); scene.add(rim);
@@ -72,14 +72,15 @@ window.__init = async (c) => {
   const bounce = new THREE.DirectionalLight(new THREE.Color(0.85, 0.30, 0.22), 0.14); bounce.position.set(5, 1.5, 6); scene.add(bounce);
 
   // warm spill from below the counter so the cabinet front reads; its short range stops it below the counter
-  const floorGlow = new THREE.PointLight(new THREE.Color(1.0, 0.50, 0.22), 10.0, 5.2, 2); floorGlow.position.set(0.4, -1.2, 7.3); scene.add(floorGlow);
-  // weak cool bounce just in front of the sleeper, whose flat face is nearly edge-on to the moon
-  const sleepFill = new THREE.PointLight(new THREE.Color(0.55, 0.66, 1.0), 1.1, 2.8, 2); sleepFill.position.set(-2.0, 1.5, 1.2); scene.add(sleepFill);
+  const floorGlow = new THREE.PointLight(new THREE.Color(1.0, 0.50, 0.22), 15.0, 5.2, 2); floorGlow.position.set(0.4, -1.2, 7.3); scene.add(floorGlow);
+  // faint warm fill in front of the sleeper (the rest of its amber bounce is in its material, char.js)
+  const sleepFill = new THREE.PointLight(new THREE.Color(1.0, 0.62, 0.24), 0.35, 3.2, 2); sleepFill.position.set(-1.75, 0.75, 1.15); scene.add(sleepFill);
   camera = new THREE.PerspectiveCamera(28, fullW / fullH, 1, 80); if (c.crop) camera.setViewOffset(1080, 1920, ...c.crop);
   const tipAt = (t) => { lead.root.pose(leadPose(t)); lead.root.updateMatrixWorld(true); return lead.marks.spoutTip.getWorldPosition(new THREE.Vector3()); };
   steam = makeSteam(tipAt); if (!off.has('steam')) scene.add(steam);
   post = makePost(renderer, W, H); SAMPLES = sampleSet(c.samples);
-  return { w: W, h: H, gl: renderer.getContext().getParameter(renderer.getContext().VERSION) };
+  const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  return { w: W, h: H, fps: FPS, gl: gl.getParameter(gl.VERSION), renderer: gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER) };
 };
 
 // tl: time the eyelids are posed at. They are held for the whole shutter, or a closing lid averages into a see-through one.
@@ -109,6 +110,10 @@ window.__frame = (i) => {
     camera.updateMatrixWorld();
     const e = camera.projectionMatrix.elements;
     e[8] += -e[0] * dx / F + 2 * s.aa[0] / W; e[9] += -e[5] * dy / F + 2 * s.aa[1] / H;
+    // Shading derivatives are shared by 2x2 pixel quads. A whole-pixel shift of the picture inside a target one pixel larger
+    // moves that grid between sub-samples (post.add shifts it back); without it thin highlights come out dotted.
+    const [ox, oy] = s.quad, sx = W / (W + 1), sy = H / (H + 1);
+    e[0] *= sx; e[8] = e[8] * sx - (2 * ox - 1) / (W + 1); e[5] *= sy; e[9] = e[9] * sy - (2 * oy - 1) / (H + 1);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     // area key light: jitter its direction
     const u = new THREE.Vector3().crossVectors(KEY_DIR, new THREE.Vector3(0, 1, 0)).normalize(), v = new THREE.Vector3().crossVectors(u, KEY_DIR);
@@ -117,11 +122,10 @@ window.__frame = (i) => {
     sky.position.copy(sky.target.position).addScaledVector(off.has('ao') ? new THREE.Vector3(0.1, 0.85, 0.5).normalize() : skyDir(s.sky, n), 20);
     lead.root.updateMatrixWorld(true); steam.update(t, camera, lead.marks.spoutTip.getWorldPosition(tipNow));
     renderer.setRenderTarget(post.sample); renderer.render(scene, camera);
-    post.add(1 / n);
+    post.add(1 / n, ox, oy);
   }
   pose(t0); camera.updateMatrixWorld();
-  const moon = new THREE.Vector3(WIN.x0 + 0.72, WIN.y1 - 0.78, -2.5).project(camera);
-  post.finish({ bloom: !off.has('bloom'), haze: !off.has('haze'), moon: new THREE.Vector2(moon.x * 0.5 + 0.5, moon.y * 0.5 + 0.5) });
+  post.finish({ bloom: !off.has('bloom') });
   return renderer.domElement.toDataURL('image/png').slice(22);
 };
 
@@ -133,7 +137,7 @@ window.__telemetry = (n) => {
     const wp = (o) => o.getWorldPosition(new THREE.Vector3()).toArray().map((x) => +x.toFixed(5));
     const m = lead.marks, scale = new THREE.Vector3().setFromMatrixColumn(lead.root.matrixWorld, 0).length(), sy = new THREE.Vector3().setFromMatrixColumn(lead.root.matrixWorld, 1).length(), sz = new THREE.Vector3().setFromMatrixColumn(lead.root.matrixWorld, 2).length();
     const pr = (o) => { const v = o.getWorldPosition(new THREE.Vector3()).project(camera); return [+((v.x * 0.5 + 0.5) * 1080).toFixed(2), +((0.5 - v.y * 0.5) * 1920).toFixed(2)]; };
-    out.push({ frame: i, t: +(i / FPS).toFixed(4), cameraMatrixWorld: camera.matrixWorld.toArray(), projectionMatrix: camera.projectionMatrix.toArray(),
+    out.push({ frame: i, fps: FPS, t: +(i / FPS).toFixed(4), cameraMatrixWorld: camera.matrixWorld.toArray(), projectionMatrix: camera.projectionMatrix.toArray(),
       footCentre: wp(m.foot), bodyTop: wp(m.bodyTop), lid: wp(m.lid), handleTop: wp(m.handleTop), spoutTip: wp(m.spoutTip), eyeL: wp(m.eyeL), eyeR: wp(m.eyeR),
       screen: { footCentre: pr(m.foot), bodyTop: pr(m.bodyTop), lid: pr(m.lid), handleTop: pr(m.handleTop), spoutTip: pr(m.spoutTip), eyeL: pr(m.eyeL), eyeR: pr(m.eyeR) },
       bodyScale: [scale, sy, sz].map((x) => +x.toFixed(5)), contact: P.contact, blink: +P.blink.toFixed(4), visible: lead.root.visible });
