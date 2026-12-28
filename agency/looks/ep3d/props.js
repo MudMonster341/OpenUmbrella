@@ -98,8 +98,14 @@ export function buildProps(THREE, lod = 0) {
   out.push(finish('clock', false, 2));
 
   // 3 rowing boat: deep curved hull, a mast with a pennant, two oars
-  prof([[-0.52, -0.08], [-0.4, -0.27], [-0.18, -0.36], [0.2, -0.36], [0.42, -0.24], [0.54, 0.0], [0.34, -0.09], [0, -0.12], [-0.3, -0.11]], 0.26);
-  prof([[-0.46, -0.17], [0.47, -0.14], [0.45, -0.19], [-0.44, -0.22]], 0.28, { lit: 0.55 });
+  { const hull = (k, m) => { const g = new THREE.SphereGeometry(1, S * 2, H, 0, 6.283, Math.PI / 2, Math.PI / 2), a = g.attributes.position;
+      for (let i = 0; i < a.count; i++) { const x = a.getX(i), e = x * x * x * x; a.setXYZ(i, x * 0.52 * k, a.getY(i) * 0.27 * k + 0.1 * e, a.getZ(i) * 0.22 * k * (1 - 0.75 * e)); }
+      g.computeVertexNormals(); add(g, { p: [0, -0.1, 0], m }); };
+    hull(1, undefined); hull(0.9, 6);
+    const rim = []; for (let i = 0; i <= 40; i++) { const a = i / 40 * 6.283, x = Math.cos(a), e = x * x * x * x; rim.push(V(x * 0.51, -0.1 + 0.1 * e, Math.sin(a) * 0.215 * (1 - 0.75 * e))); }
+    add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true), S * 4, 0.028, T, true), { lit: 0.6, m: 6 });
+    for (const x of [-0.18, 0.2]) box(0.09, 0.025, 0.34, { p: [x, -0.14, 0], lit: 0.45, m: 6 });
+    rod([-0.5, -0.17, 0], [0, -0.385, 0], 0.016); rod([0, -0.385, 0], [0.5, -0.17, 0], 0.016); }
   rod([0.02, -0.14, 0], [0.02, 0.66, 0], 0.02);
   prof([[0.02, 0.66], [0.34, 0.56], [0.02, 0.45]], 0.02, { lit: 0.6 });
   for (const s of [-1, 1]) { rod([-s * 0.2, -0.12, 0.15], [s * 0.5, -0.46, 0.15], 0.018); ball(0.075, { p: [s * 0.52, -0.47, 0.15], s: [1.5, 0.55, 0.25], r: [0, 0, s * -0.45] }); }
@@ -171,11 +177,18 @@ export function buildProps(THREE, lod = 0) {
   for (const y of [-0.42, -0.21, 0, 0.21, 0.42]) rod([-0.19 + 0.05 * (y + 0.42), y, 0], [0.19 - 0.05 * (y + 0.42), y, 0], 0.028);
   out.push(finish('ladder', true, 6));
 
-  // 12 boot, side on: cuff, heel, round toe, laces
-  prof([[-0.3, 0.42], [0.05, 0.42], [0.04, 0.0], [0.14, -0.1], [0.35, -0.14], [0.43, -0.24], [0.42, -0.36], [-0.32, -0.36]], 0.26);
-  prof([[-0.33, -0.36], [0.44, -0.36], [0.44, -0.44], [0.0, -0.44], [-0.03, -0.39], [-0.14, -0.39], [-0.16, -0.47], [-0.33, -0.47]], 0.3, { lit: 0.4 });
-  tor(0.175, 0.045, 6.283, { p: [-0.125, 0.43, 0], r: [Math.PI / 2, 0, 0], s: [1, 0.75, 1], lit: 0.5 });
-  for (const y of [0.3, 0.17, 0.04]) { rod([-0.09, y, 0.15], [0.05, y - 0.07, 0.15], 0.016, { lit: 0.8 }); rod([-0.09, y - 0.07, 0.15], [0.05, y, 0.15], 0.016, { lit: 0.8 }); }
+  // 12 boot, side on: an open shaft, a round toe, a heel and a sole
+  cyl(0.175, 0.155, 0.5, { p: [-0.13, 0.17, 0], s: [1, 1, 0.85] }, true);
+  cyl(0.148, 0.135, 0.46, { p: [-0.13, 0.17, 0], s: [1, 1, 0.83], m: 4 }, true);                    // the dark inside
+  tor(0.168, 0.036, 6.283, { p: [-0.13, 0.42, 0], r: [Math.PI / 2, 0, 0], s: [1, 0.85, 1], lit: 0.45 });
+  ball(0.17, { p: [-0.13, -0.17, 0], s: [1.08, 1.05, 0.88] });                                      // ankle and heel
+  cyl(0.135, 0.155, 0.3, { p: [0.04, -0.21, 0], r: [0, 0, Math.PI / 2], s: [1, 1, 0.92] }, true);   // instep
+  ball(0.16, { p: [0.21, -0.215, 0], s: [1.45, 0.92, 0.95] });                                      // toe
+  tor(0.14, 0.012, Math.PI, { p: [0.2, -0.215, 0], r: [0, Math.PI / 2, 0], s: [1, 1.02, 1], lit: 0.7 });
+  { const sole = (x, rx, y, h, o) => cyl(1, 1, h, { p: [x, y, 0], s: [rx, 1, 0.165], ...o });
+    sole(0.05, 0.4, -0.355, 0.06, { lit: 0.35 }); sole(0.05, 0.385, -0.39, 0.02, { m: 4 }); sole(-0.18, 0.15, -0.425, 0.075, { m: 4 }); }
+  for (const y of [0.3, 0.18, 0.06]) { rod([-0.2, y, 0.148], [-0.06, y - 0.025, 0.148], 0.014, { lit: 0.85 }); for (const x of [-0.2, -0.06]) ball(0.022, { p: [x, x < -0.1 ? y : y - 0.025, 0.145], s: [1, 1, 0.5], m: 2 }); }
+  rod([-0.13, 0.04, 0.155], [-0.19, -0.09, 0.17], 0.011, { lit: 0.85 }); rod([-0.13, 0.04, 0.155], [-0.05, -0.06, 0.17], 0.011, { lit: 0.85 });   // the loose ends of the bow
   out.push(finish('boot', false, 8));
 
   return out;

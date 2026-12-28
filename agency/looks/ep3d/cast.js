@@ -2,7 +2,9 @@
 // Units: lead head width = 1.0, Y up, faces +Z, feet at the origin, radians. Nothing is loaded from disk.
 //
 // eyes: [{ az, el, lid, shut, scale, tilt }, {...}]   az 0 = front, + towards +X, goes all the way round; el = radians up
-//   lid 0 full circle .. 1 half-moon (up to 1.4 heavier); shut 0..1; tilt = slope of the lid line. [0] is the eye at -X.
+//   suit only: helmet 'visor' (bare padded helmet, visor 0 closed .. 1 raised) or 'clear' (see-through); unset = as before
+//   lid 0 full circle .. 1 half-moon (up to 1.4 heavier); shut 0..1 (a smiling arc: winks); squeeze 0..1 (a flat,
+//   slightly downturned line; the lead gets it by itself at lid 1.64 and over); tilt = slope of the lid line. [0] is the eye at -X.
 // lean = roll about the feet (+ towards +X), pitch = forward lean, yaw, squash (1 = rest)
 // headTilt = head roll (number) or {x,y,z}; nod = head pitch (+ chin down)
 // hands: [Vector3, Vector3] in the character's own space, [0] at -X. They are the wrists; arms bend and stretch to them.
@@ -110,7 +112,7 @@ function glassMaterial(THREE, env, { colour, eyeColour, perimeter, square = 0, l
   const m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.07, clearcoat: 1, clearcoatRoughness: 0.025, envMap: env, envMapIntensity: 0.85, emissive: c.clone(), emissiveIntensity: lift });
   const uni = { uEye: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uShape: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     uPer: { value: perimeter }, uEyeCol: { value: new THREE.Color(eyeColour) }, uCore: { value: new THREE.Color(core ?? eyeColour) }, uEdgeCol: { value: new THREE.Color(edgeColour ?? eyeColour) }, uBack: { value: 1 }, uSway: { value: 0 }, uTime: { value: 0 }, uBright: { value: 1 }, uSquare: { value: square }, uHalf: { value: half }, uMidY: { value: midY },
-    uDepth: { value: depth }, uRim: { value: rim }, uIn: { value: new THREE.Vector2(...inner) }, uHollow: { value: 0 }, uInAz: { value: 1.45 }, uInCol: { value: new THREE.Color(0.62, 0.74, 0.92) }, uLo: { value: 0 }, uHi: { value: 1 } };
+    uDepth: { value: depth }, uRim: { value: rim }, uIn: { value: new THREE.Vector2(...inner) }, uHollow: { value: 0 }, uClose: { value: 0 }, uInAz: { value: 1.45 }, uInCol: { value: new THREE.Color(0.62, 0.74, 0.92) }, uLo: { value: 0 }, uHi: { value: 1 } };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uni);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aSurf; uniform float uMidY; varying vec2 vSurf; varying vec3 vCam, vTan, vNrm, vObj, vMid;')
@@ -118,7 +120,7 @@ function glassMaterial(THREE, env, { colour, eyeColour, perimeter, square = 0, l
         vSurf = aSurf; vNrm = objectNormal; vTan = normalize(cross(vec3(0.0,1.0,0.0), objectNormal) + vec3(1e-5,0.0,0.0));
         vCam = (inverse(modelMatrix)*vec4(cameraPosition,1.0)).xyz - position; vObj = position; vMid = (modelViewMatrix*vec4(0.0,uMidY,0.0,1.0)).xyz;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec2 vSurf; varying vec3 vCam, vTan, vNrm, vObj, vMid; uniform float uHalf, uDepth, uRim, uHollow, uInAz, uBack, uSway, uTime; uniform vec2 uIn; uniform vec3 uInCol, uCore, uEdgeCol; uniform vec4 uEye[2], uShape[2]; uniform float uPer, uBright, uSquare, uLo, uHi; uniform vec3 uEyeCol;
+      varying vec2 vSurf; varying vec3 vCam, vTan, vNrm, vObj, vMid; uniform float uHalf, uDepth, uRim, uHollow, uClose, uInAz, uBack, uSway, uTime; uniform vec2 uIn; uniform vec3 uInCol, uCore, uEdgeCol; uniform vec4 uEye[2], uShape[2]; uniform float uPer, uBright, uSquare, uLo, uHi; uniform vec3 uEyeCol;
       float cMask, cShade; float cSpill;
       // the inside of an empty head: an elliptical wall, a floor and a ceiling, lit by what comes in through the glass
       vec3 hollowView(vec3 o, vec3 D){
@@ -130,29 +132,43 @@ function glassMaterial(THREE, env, { colour, eyeColour, perimeter, square = 0, l
         if (disc <= 0.0) return amb*0.6;
         float t = (-qb + sqrt(disc))/qa, tf = abs(D.y) < 1e-4 ? 1e5 : ((D.y < 0.0 ? lo_ : hi_) - o.y)/D.y;
         bool wall = t <= tf; vec3 q = o + D*min(t, tf);
-        float yk = clamp((q.y - lo_)/(hi_ - lo_), 0.0, 1.0), yb = (q.y - uLo)/(uHi - uLo);
-        float back = atan(q.x, -q.z), Hh = uHi - uLo;
-        // one small dust mote low in the empty air (never two: a pair reads as eyes)
-        vec3 m = vec3(-0.28*A + 0.20*A*sin(uTime*0.7), uLo + Hh*(0.30 + 0.08*sin(uTime*0.45)), 0.10*B*cos(uTime*0.6));
-        vec3 D0 = normalize(-vCam); float tm = max(dot(m - o, D0), 0.0);
-        float mote = 0.6*exp(-pow(length(m - o - D0*tm)/0.0045, 2.0));
-        if (wall) {
-          // a bare room lit evenly by the lamp behind, crossed by ONE hard shadow edge that slides as the lamp sways
-          float edgeAt = back + 1.25*(yb - 0.5) - 0.45*uSway - 0.62;
-          float shade = smoothstep(-0.018, 0.018, edgeAt);
-          float lum = (0.36 - 0.03*abs(back))*uBack*(1.0 - 0.82*shade) + 0.030;
-          float seam = 1.0 - smoothstep(0.016, 0.030, abs(back - 0.62));                       // one seam, well off centre
-          float hoop = 1.0 - smoothstep(0.018, 0.032, abs(yb - 0.90));                         // one hoop, above eye height
-          lum *= (1.0 - 0.55*seam)*(1.0 - 0.45*hoop)*(1.0 - 0.55*smoothstep(0.80, 0.83, yb + 0.05*back));   // the rim's own shadow: the wall is set well back
-          // the floor, seen a little from above: a darker plane behind a hard junction, and the far lip of the open neck
-          // ring, low and running out of the window, so it is never a shape on its own
-          float onFloor = 1.0 - smoothstep(0.20, 0.23, yb);
-          float rr = length(vec2((back + 0.20)/1.10, (yb + 0.15)/0.25));                     // only the lip's crown shows
-          float collar = smoothstep(0.84, 0.90, rr)*(1.0 - smoothstep(1.00, 1.06, rr));
-          float fl = (0.15 + 0.30*collar - 0.07*(1.0 - smoothstep(0.82, 0.88, rr)))*uBack*(1.0 - 0.6*shade) + 0.02;
-          lum = mix(lum, fl, onFloor);
-          return amb*0.5 + uInCol*(lum + mote*0.3); }
-        return amb + uInCol*0.10*uBack; }`)
+        float yb = (q.y - uLo)/(uHi - uLo);
+        float back = atan(q.x, -q.z);
+        // a small dim room, cool blue-grey: darker than the shell, lighter than the night. Its colour is its own, so a
+        // caller's lamp colour or strength can never turn it into a pale panel
+        vec3 room = vec3(0.040,0.066,0.120)*clamp(uBack, 0.8, 1.15)*(1.0 - 0.40*uClose);
+        float lum = 0.0;
+        if (!wall) return room*0.35;
+        // padded lining: soft vertical channels between two stitched edges, set off centre
+        float sag = 0.035*back*back;
+        float pad = smoothstep(0.37, 0.40, yb - sag)*(1.0 - smoothstep(0.84, 0.87, yb + sag));
+        float qu = (back - 0.19)/0.50, qv = yb/0.34, bulge = pow(abs(sin(3.14159*(qu + qv))*sin(3.14159*(qu - qv))), 0.30);   // diamond quilting
+        lum = mix(0.62, 0.34 + 0.92*bulge*(0.80 + 0.30*yb), pad);
+        // the lining thickens toward the edges of the window, so the middle reads as far away
+        lum *= 1.0 - 0.45*smoothstep(0.55, 1.25, abs(back)) - 0.30*smoothstep(0.82, 1.05, yb);
+        // the open neck ring at the floor: so wide and near that only its far half is in the window, a threaded collar
+        // with light standing inside it. Never a closed loop, which would read as a mouth
+        vec2 nk = vec2((back - 0.05)/1.34, (yb + 0.16)/0.56);
+        float rr = length(nk), aa = 0.025;
+        float ring = smoothstep(0.70 - aa, 0.70 + aa, rr)*(1.0 - smoothstep(1.0 - aa, 1.0 + aa, rr));
+        float hole = 1.0 - smoothstep(0.70 - aa, 0.70 + aa, rr);
+        lum *= 1.0 - 0.40*smoothstep(1.0, 1.05, rr)*(1.0 - smoothstep(1.06, 1.26, rr));
+        lum += 0.45*exp(-max(rr - 1.0, 0.0)/0.20)*(1.0 - smoothstep(0.9, 1.25, abs(back)))*step(1.04, rr);      // its light spills up the wall
+        vec3 col = room*lum;
+        float thread = 1.0 - 0.50*(1.0 - smoothstep(0.008, 0.022, abs(rr - 0.80))) - 0.50*(1.0 - smoothstep(0.008, 0.022, abs(rr - 0.90)));
+        col = mix(col, room*(1.75 - 0.9*smoothstep(0.90, 1.0, rr))*thread, ring);
+        // down the neck: the far inside of the collar stands lit under the rim, and below its foot it is dark
+        float deep = 1.0 - smoothstep(0.66, 0.74, length(nk + vec2(0.0, 0.40)));
+        float ribs = 0.80 + 0.20*smoothstep(0.15, 0.6, abs(sin((back - 0.05)*11.0)));
+        vec3 wallIn = vec3(0.105,0.160,0.240)*ribs*(0.45 + 0.55*smoothstep(-0.05, 0.60, nk.y))*(1.0 - 0.45*uClose);
+        vec3 below = mix(vec3(0.010,0.015,0.028), vec3(0.042,0.066,0.105)*(1.0 - 0.45*uClose), 1.0 - smoothstep(-0.05, 0.42, nk.y));   // light coming up the collar
+        col = mix(col, mix(wallIn, below, deep), hole);
+        col += vec3(0.12,0.16,0.22)*(1.0 - smoothstep(0.012, 0.035, abs(rr - 1.0)))*(1.0 - 0.5*uClose);
+        // one warm patch of candle light, tall and soft, caught by the padding, sliding as he sways
+        float bp = clamp(uSway*1.45, -0.72, 0.72);
+        float pool = exp(-pow((back - bp)/0.27, 2.0))*smoothstep(0.30, 0.52, yb)*(1.0 - smoothstep(0.64, 0.96, yb));
+        col += vec3(0.520,0.215,0.055)*pool*(0.40 + 0.60*mix(0.6, bulge, pad))*(1.0 - 0.5*uClose)*(1.0 - hole);
+        return col; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 V = normalize(vCam), N = normalize(vNrm);
         float k = uDepth/max(dot(V,N), 0.55);                      // the light sits a little way inside the glass, on its curve
@@ -170,12 +186,17 @@ function glassMaterial(THREE, env, { colour, eyeColour, perimeter, square = 0, l
           float m = R*0.84*lx/(R*R);
           float dl = (abs(x) < R*0.9 ? abs(y - ly)/sqrt(1.0 + m*m) : length(vec2(x - lx, y - ly))) - th;
           d = mix(d, dl, smoothstep(0.82, 1.0, shut));
+          // squeezed shut: a flat line, ends turned a little down, thick in the middle. Never the arc of a wink
+          float sq = S.w*(1.0 - smoothstep(0.0, 0.5, shut));
+          if (sq > 0.0) { float qx = clamp(x, -R*0.95, R*0.95), u2 = qx/R, sy = -R*0.48 - R*0.05*u2*u2;
+            float ds = length(vec2(x - qx, y - sy)) - R*(0.165 - 0.075*u2*u2);
+            d = mix(d, ds, sq); }
           float w = max(fwidth(y)*1.2, R*0.075);                    // a soft edge: a light, not a sticker
           float a = (1.0 - smoothstep(-w, w, d))*E.w;
           float rr = length(vec2(x, y + R*0.40*min(S.x, 1.0)*(1.0 - shut)))/R;
           float g = smoothstep(0.05, 1.0, rr);                       // 0 at the core, 1 at the rim
           if (a > cMask) { cMask = a; cShade = g; }
-          cSpill += E.w*(1.0 - shut)*0.12*exp(-pow(max(round_, 0.0)/(R*0.30), 2.0));               // a breath of light in the glass just round it
+          cSpill += E.w*(1.0 - shut)*(1.0 - S.w)*0.12*exp(-pow(max(round_, 0.0)/(R*0.30), 2.0));               // a breath of light in the glass just round it
           cSpill += (1.0 - uSquare)*E.w*(1.0 - 0.75*shut)*exp(-x*x/(R*R*1.3))*exp(-max(vSurf.y - uLo, 0.0)/(R*0.20));   // on the inner chin rim only
         }
         diffuseColor.rgb *= 0.55 + 0.75*smoothstep(uHi, uLo, p.y);   // the glass is deeper at the top than the bottom
@@ -274,7 +295,7 @@ const mk = (THREE, g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m
 
 // ------------------------------------------------------------------ eyes
 const EYE0 = { az: 0, el: 0, lid: 1, shut: 0, scale: 1, tilt: 0 };
-function setEyes(THREE, mat, P, eyes, defs, { R, mid, lo, hi, maxR, elK, bright = 1 }) {
+function setEyes(THREE, mat, P, eyes, defs, { R, mid, lo, hi, maxR, elK, bright = 1, autoSqueeze = false }) {
   const u = mat.userData.uni, marks = [];
   u.uLo.value = lo; u.uHi.value = hi; u.uBright.value = 0.92 * bright;
   for (let i = 0; i < 2; i++) {
@@ -283,7 +304,8 @@ function setEyes(THREE, mat, P, eyes, defs, { R, mid, lo, hi, maxR, elK, bright 
     let c = mid + e.el * elK + Math.min(lid, 1) * r * 0.5;
     c = clamp(c, lo + r + pad, hi - Math.max(0, (1 - lid) * r) - pad);
     u.uEye.value[i].set(P.arc(e.az), c, r, bright > 0.01 ? 1 : 0);
-    u.uShape.value[i].set(lid, clamp(e.shut, 0, 1), e.tilt, 0);
+    const squeeze = clamp(Math.max(e.squeeze ?? 0, autoSqueeze ? smooth(1.42, 1.64, lid) : 0), 0, 1);   // a lid pressed past heavy closes flat
+    u.uShape.value[i].set(lid, clamp(e.shut, 0, 1), e.tilt, squeeze);
     marks.push({ az: e.az, y: c - r * 0.4 * Math.min(lid, 1) });
   }
   return marks;
@@ -311,6 +333,7 @@ function makeHat(THREE, M, h) {
 // local frame: wrist at the origin, fingers +Y, palm faces +Z, thumb towards tx
 const MITT = {
   rest: { w: 0.096, l: 0.112, t: 0.056, curl: 0.55, a: 0.62, tl: 0.070, tz: 0.012 },
+  splay: { w: 0.112, l: 0.134, t: 0.042, curl: -0.22, a: 1.38, tl: 0.100, tz: 0.004 },
   open: { w: 0.102, l: 0.122, t: 0.046, curl: -0.10, a: 1.00, tl: 0.082, tz: 0.004 },
   cup: { w: 0.100, l: 0.116, t: 0.050, curl: 1.45, a: 0.80, tl: 0.075, tz: 0.030 },
   fist: { w: 0.094, l: 0.092, t: 0.074, curl: 1.15, a: 0.55, tl: 0.052, tz: 0.075 },
@@ -401,6 +424,83 @@ function makeArm(THREE, M, s, side) {
   return g;
 }
 
+// ------------------------------------------------------------------ the suit's other helmets
+// part of a ring surface, between two azimuths
+function arcSurface(THREE, P, profile, a0, a1, { steps = 40, seg = 160 } = {}) {
+  const pts = new THREE.SplineCurve(profile.map(([k, y]) => new THREE.Vector2(k, y))).getPoints(steps), pos = [], surf = [], idx = [], v = new THREE.Vector3();
+  for (let i = 0; i <= steps; i++) for (let j = 0; j <= seg; j++) { const az = lerp(a0, a1, j / seg), y = pts[i].y; P.at(az, Math.max(0, pts[i].x), y, v); pos.push(v.x, v.y, v.z); surf.push(P.arc(az), y); }
+  for (let i = 0; i < steps; i++) for (let j = 0; j < seg; j++) { const a = i * (seg + 1) + j, b = a + seg + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aSurf', new THREE.Float32BufferAttribute(surf, 2));
+  g.setAttribute('aEdge', new THREE.BufferAttribute(new Float32Array(pos.length / 3), 1)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+
+// a surface in surface coordinates (arc, height): optional diamond quilting and a round window cut through at the back
+function padded(THREE, env, { colour, glow = 0, quilt = 0, hole = 0, holeAt = [0, 0], side = THREE.FrontSide, rough = 0.8, coat = 0, cave = null }) {
+  const m = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(colour), emissive: new THREE.Color(colour), emissiveIntensity: glow, roughness: rough, clearcoat: coat, envMap: env, envMapIntensity: 0.4, side });
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aSurf; varying vec2 vS;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvS = aSurf;');
+    const f = (v) => v.toFixed(5);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vS; float qShade;')
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      ${hole ? `if (length(vS - vec2(${f(holeAt[0])}, ${f(holeAt[1])})) < ${f(hole)}) discard;` : ''}
+      { float u = vS.x/0.074, v = vS.y/0.060; qShade = ${quilt ? `0.62 + 0.38*pow(abs(sin(3.14159*(u + v))*sin(3.14159*(u - v))), 0.28)` : '1.0'}; }
+      ${cave ? `{ // one bowl: diamonds that shrink towards the back, light at the rim and soft shadow deep inside
+        vec2 q = vec2(-sign(vS.x)*(${f(cave.half)} - abs(vS.x))/0.30, (vS.y - ${f(cave.y)})/0.125); float r = length(q);
+        float a = atan(q.y, q.x)*14.0/6.28318, w = log(max(r, 0.04))*3.4;
+        float d = pow(abs(sin(3.14159*(a + w))*sin(3.14159*(a - w))), 0.22);
+        qShade = mix(0.34, 1.12, smoothstep(0.05, 1.05, r)) * mix(1.0, 0.56 + 0.44*d, smoothstep(0.16, 0.55, r));
+        qShade *= 1.0 - 0.10*exp(-dot((q - vec2(0.05, 0.08))*vec2(2.6, 3.0), (q - vec2(0.05, 0.08))*vec2(2.6, 3.0)));   // where a head used to rest
+      }` : ''}`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= qShade;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance *= qShade*qShade;');
+  };
+  m.customProgramCacheKey = () => `castPad${hole}_${quilt}_${cave ? 1 : 0}`;
+  return m;
+}
+
+function makeHelmet(THREE, { env, P, C, glass, M }) {
+  const V = THREE.Vector3, { lo, hi, s } = C, ym = (lo + hi) / 2, A = 1.30, group = new THREE.Group(), open = new THREE.Group(), clear = new THREE.Group(), visor = new THREE.Group(), hinges = [];
+  const pivot = new THREE.Group(); pivot.position.y = ym; group.add(open, clear, pivot);
+  const add = (to, g, m, shadow = false) => { const o = new THREE.Mesh(g, m); o.castShadow = shadow; o.receiveShadow = false; to.add(o); return o; };
+  const line = (to, pts, r, m) => add(to, tube(THREE, new THREE.CatmullRomCurve3(pts), () => r, 90, 10), m);
+  const prof = C.band, inner = [[0.50, 0.018], [0.70, 0.046], [0.83, 0.072], ...prof.map(([k, y]) => [k * 0.93, y])], back = [P.arc(Math.PI), ym], R = 0.088;
+  // the visor: the front of the old glass, with its rim, on a pivot at his temples
+  const lift = new THREE.Group(); lift.position.y = -ym; pivot.add(lift); visor.add(lift); pivot.add(visor); visor.add(lift);
+  add(lift, arcSurface(THREE, P, prof, -A, A), glass);
+  add(lift, arcSurface(THREE, P, prof.map(([k, y]) => [k * 1.035, y]), -A, A), glass);
+  const along = (y, k = 1.012) => Array.from({ length: 33 }, (_, i) => P.at(lerp(-A, A, i / 32), k, y, new V()));
+  const upright = (az, k = 1.01) => Array.from({ length: 7 }, (_, i) => P.at(az, k, lerp(lo + 0.004, hi - 0.004, i / 6), new V()));
+  for (const pts of [along(lo + 0.004, 1.03), along(hi - 0.004, 1.03), upright(-A, 1.02), upright(A, 1.02)]) line(lift, pts, 0.021 * s, M.pewter);
+  for (const a of [-A, A]) line(lift, [P.at(a, 1.02, ym, new V()), P.at(a * 1.2, 1.05, ym, new V())], 0.022 * s, M.pewter);
+  // the rest of the helmet: painted shell, with the two posts the visor closes against
+  const paint = padded(THREE, env, { colour: C.paint, rough: 0.34, coat: 0.6 });
+  add(open, arcSurface(THREE, P, prof, A, TAU - A), paint, true);
+  for (const a of [-A, A]) { line(open, upright(a, 0.985), 0.014 * s, M.pewterDark);
+    for (const [r, t, mm] of [[0.062, 0.028, M.pewter], [0.026, 0.046, M.pewterDark]]) { const bolt = add(group, new THREE.CylinderGeometry(r * s, r * s, t * s, 28), mm);
+      P.at(a * 1.2, 1.06, ym, bolt.position); bolt.quaternion.setFromUnitVectors(new V(0, 1, 0), bolt.position.clone().setY(0).normalize()); bolt.visible = true; bolt.userData.hinge = true; hinges.push(bolt); } }
+  // open: one grey quilted lining all round, deepening into shadow, and his name stitched on a patch
+  const quilt = { colour: '#A2A5AE', glow: 0.17, cave: { half: P.per / 2, y: ym - 0.012 } };
+  add(open, arcSurface(THREE, P, inner, -Math.PI, Math.PI), padded(THREE, env, { ...quilt, side: THREE.BackSide }));
+  add(open, arcSurface(THREE, P, [[0.001, 0.016], [0.50, 0.018]], -Math.PI, Math.PI), padded(THREE, env, { colour: '#A2A5AE', glow: 0.14, side: THREE.DoubleSide }));
+  add(open, arcSurface(THREE, P, [[0.001, hi + 0.006], [0.93, hi + 0.004]], -Math.PI, Math.PI), padded(THREE, env, { colour: '#4C505C', glow: 0.08, side: THREE.DoubleSide }));
+  { const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128; const c = cv.getContext('2d');
+    c.fillStyle = '#E4DFD2'; c.fillRect(0, 0, 256, 128); c.strokeStyle = '#2C4A86'; c.lineWidth = 9; c.setLineDash([18, 10]); c.strokeRect(12, 12, 232, 104); c.setLineDash([]); c.lineWidth = 10; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(42, 82); c.bezierCurveTo(60, 20, 76, 108, 96, 66); c.bezierCurveTo(112, 40, 118, 100, 140, 70); c.bezierCurveTo(158, 46, 170, 92, 190, 66); c.lineTo(214, 60); c.stroke();
+    const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace;
+    const patch = add(open, new THREE.PlaneGeometry(0.095, 0.048), new THREE.MeshPhysicalMaterial({ map, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.06, roughness: 0.8, side: THREE.DoubleSide }));
+    P.at(Math.PI - 0.92, 0.855, ym - 0.040, patch.position); patch.lookAt(0, patch.position.y, 0.10); patch.rotateZ(-0.10); }
+  // clear: glass in front, a round window in the back wall, so the night is seen straight through his head
+  add(clear, arcSurface(THREE, P, prof, -A, A), new THREE.MeshPhysicalMaterial({ color: '#BFE2F2', transparent: true, opacity: 0.10, depthWrite: false, roughness: 0.03, clearcoat: 1, envMap: env, envMapIntensity: 1.4 }));
+  add(clear, arcSurface(THREE, P, prof, A, TAU - A, { seg: 240 }), padded(THREE, env, { colour: C.paint, rough: 0.34, coat: 0.6, hole: R, holeAt: back }), true);
+  add(clear, arcSurface(THREE, P, inner, -Math.PI - 0.0, Math.PI, { seg: 240 }), padded(THREE, env, { colour: '#40567E', glow: 0.10, quilt: 1, hole: R, holeAt: back, side: THREE.BackSide }));
+  add(clear, arcSurface(THREE, P, [[0.001, 0.016], [0.50, 0.018]], -Math.PI, Math.PI), padded(THREE, env, { colour: '#2A3A58', glow: 0.08, side: THREE.DoubleSide }));
+  const hoop = (k) => line(clear, Array.from({ length: 49 }, (_, i) => { const a = i / 48 * TAU, az = Math.PI + Math.cos(a) * R / P.radius(Math.PI); return P.at(az, k, ym + Math.sin(a) * R, new V()); }), 0.013 * s, M.pewter);
+  hoop(1.0); hoop(0.93);
+  for (const x of [-1, 1]) { const g = add(clear, new THREE.PlaneGeometry(0.010 + 0.006 * (x < 0), 0.13), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: x < 0 ? 0.20 : 0.09, depthWrite: false }));
+    P.at(-0.85 + 0.09 * x, 1.012, ym, g.position); g.lookAt(g.position.x * 2, ym, g.position.z * 2); g.rotateZ(-0.45); }
+  return { group, open, clear, visor, pivot, hinges };
+}
+
 // ------------------------------------------------------------------ the shared family: lead and suit
 function buildFigure(THREE, opts, C) {
   const env = opts.env ?? makeCastEnv(THREE), V = THREE.Vector3, M = makeMats(THREE, env);
@@ -451,7 +551,7 @@ function buildFigure(THREE, opts, C) {
   const capGeo = sag(ringSurface(THREE, P, C.cap, { steps: 130, seg: 240, edge: (k, y) => 1 - smooth(hi + 0.020 * s, hi + 0.060 * s, y) }));
   const cap = mk(THREE, capGeo, capMat); head.add(cap);
   const glass = glassMaterial(THREE, env, { colour: C.glass, eyeColour: C.eyeColour, perimeter: P.per, lift: C.lift, core: C.core, edgeColour: C.edge, half: C.a, midY: (lo + hi) / 2, depth: 0.04 * s, inner: [C.a * 0.86, C.b * 0.86] });
-  head.add(mk(THREE, sag(ringSurface(THREE, P, C.band, { steps: 48, seg: 220 })), glass));
+  const band = mk(THREE, sag(ringSurface(THREE, P, C.band, { steps: 48, seg: 220 })), glass); head.add(band);
   // glazing beads hold the glass
   const ringTube = (k, y, r, m, n = 14) => { const pts = Array.from({ length: 96 }, (_, i) => { const v = P.at(i / 96 * TAU, k, y, new V()); v.y += sagAt(v.x); return v; });
     return mk(THREE, tube(THREE, new THREE.CatmullRomCurve3(pts, true), () => r, 240, n, true), m); };
@@ -524,6 +624,18 @@ function buildFigure(THREE, opts, C) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out, 3)); g.setAttribute('aD', new THREE.BufferAttribute(sd, 1)); g.setIndex(idx); g.computeVertexNormals();
     icing.geometry.dispose(); icing.geometry = g;
   };
+  // ---- other ways to show that nobody is in the suit (pose.helmet: 'visor' | 'clear'); built only when first asked for
+  let helm = null;
+  const setHelm = (mode, up) => {
+    if (mode && !helm) helm = makeHelmet(THREE, { env, P, C, glass, M });
+    if (!helm) return;
+    band.visible = !mode; helm.group.visible = !!mode;
+    const side = mode === 'visor' ? THREE.DoubleSide : THREE.FrontSide; if (glass.side !== side) { glass.side = side; glass.needsUpdate = true; }
+    if (!mode) return;
+    head.add(helm.group); helm.open.visible = mode === 'visor'; helm.clear.visible = mode === 'clear';
+    helm.visor.visible = mode === 'visor'; helm.hinges.forEach((o) => (o.visible = mode === 'visor'));
+    helm.pivot.rotation.x = -0.62 * up; helm.pivot.scale.set(1 + 0.10 * up, 1 - 0.24 * up, 1 + 0.17 * up);   // raised: a dark shield standing off the brow, under the hat
+  };
   // ---- arms
   const arms = [-1, 1].map((side) => { const a = makeArm(THREE, M, s, side); root.add(a); return a; });
   // ---- dent in the cap
@@ -560,8 +672,12 @@ function buildFigure(THREE, opts, C) {
       return e; });
     const inner = pose.inner, k = typeof inner === 'number' ? inner : inner?.k;
     const gu = glass.userData.uni; gu.uHollow.value = C.suit ? clamp(k ?? (1 - smooth(0, 0.55, awake)), 0, 1) : clamp(k ?? 0, 0, 1);
-    gu.uInAz.value = inner?.az ?? 1.45; gu.uBack.value = inner?.back ?? 1; gu.uSway.value = inner?.sway ?? -0.15; gu.uTime.value = pose.time ?? inner?.time ?? 0; gu.uInCol.value.set(inner?.color ?? '#cfdcf5');
-    const em = setEyes(THREE, glass, P, eyes, C.eyes, { R: C.eyeR, mid: (lo + hi) / 2, lo: lo + 0.017 * s, hi: hi - 0.017 * s, maxR: (hi - lo) * 0.44, elK: 0.22 * s, bright });
+    gu.uClose.value = clamp(pose.innerClose ?? inner?.close ?? 0, 0, 1); gu.uInAz.value = inner?.az ?? 1.45; gu.uBack.value = inner?.back ?? 1; gu.uSway.value = inner?.sway ?? -0.15; gu.uTime.value = pose.time ?? inner?.time ?? 0; gu.uInCol.value.set(inner?.color ?? '#cfdcf5');
+    const mode = C.suit ? pose.helmet ?? null : null;
+    if (mode) gu.uHollow.value = 0;
+    setHelm(mode, clamp(pose.visor ?? 1, 0, 1));
+    if (mode) head.rotation.x -= (0.27 * dead + 0.07) * (mode === 'visor' ? clamp(pose.visor ?? 1, 0, 1) : 1);   // no slump: you look straight in
+    const em = setEyes(THREE, glass, P, eyes, C.eyes, { R: C.eyeR, mid: (lo + hi) / 2, lo: lo + 0.017 * s, hi: hi - 0.017 * s, maxR: (hi - lo) * 0.44, elK: 0.22 * s, bright, autoSqueeze: !C.suit });
     [marks.eyeL, marks.eyeR].forEach((m, i) => onHead(em[i].az, em[i].y, m.position));
     dentCap(clamp(pose.dent ?? 0, 0, 1));
     // hat
@@ -665,7 +781,7 @@ export function buildKid(THREE, opts = {}) {
     const u = egg.userData.uni; u.uLo.value = 0.07; u.uHi.value = 0.228; u.uBright.value = 0.9;
     for (let i = 0; i < 2; i++) { const e = { ...EYE0, az: i ? 0.40 : -0.40, lid: 0, ...(pose.eyes?.[i] ?? {}) };
       const r = Math.min(0.052, 0.039 * e.scale), y = clamp(0.165 + e.el * 0.05, 0.09 + r, 0.222 - r);
-      u.uEye.value[i].set(e.az * 0.14, y, r, 1); u.uShape.value[i].set(e.lid, clamp(e.shut, 0, 1), e.tilt, 0);
+      u.uEye.value[i].set(e.az * 0.14, y, r, 1); u.uShape.value[i].set(e.lid, clamp(e.shut, 0, 1), e.tilt, clamp(e.squeeze ?? 0, 0, 1));
       (i ? marks.eyeR : marks.eyeL).position.set(Math.sin(e.az) * 0.146, y, Math.cos(e.az) * 0.146); }
   };
   set({});

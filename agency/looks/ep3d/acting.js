@@ -10,7 +10,7 @@ const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return
 
 // eyes: az/el shift both, lid 1 = half closed (1.4 = 70 %), shutL is the eye at -X. world: 1 = hands stay put in stage
 // space while the body leans and turns (a reach to something), 0 = they belong to the body.
-const BASE = { step: 0, az: 0, el: 0, lid: 1, scale: 1, shutL: 0, shutR: 0, tilt: 0, squash: 1, lean: 0, pitch: 0, yaw: 0, nod: 0, headTilt: 0, chest: 0,
+const BASE = { step: 0, az: 0, el: 0, lid: 1, scale: 1, shutL: 0, shutR: 0, tilt: 0, squeeze: 0, squash: 1, lean: 0, pitch: 0, yaw: 0, nod: 0, headTilt: 0, chest: 0,
   world: 0, h0: [-0.475, 0.285, 0.07], h1: [0.475, 0.285, 0.07] };
 const REST_MITT = ['rest', 'rest'];
 
@@ -26,7 +26,7 @@ export const POSES = {
   sink: { az: 0.20, el: -0.5, lid: 1.4, nod: 0.19, headTilt: 0.02, yaw: 0.06, squash: 0.95, lean: 0.02, pitch: 0.03, world: 1 },
   smug: { lid: 1.4, nod: -0.26, pitch: -0.07, chest: 1, squash: 1.02, h0: [0.17, 0.31, 0.41], h1: [-0.17, 0.51, 0.47], via: [[-0.31, 0.31, 0.42], [0.31, 0.52, 0.47]], mitt: ['rest', 'rest'] },
   hug: { lid: 1.15, el: -0.2, headTilt: 0.21, nod: 0.12, squash: 0.92, h0: [-0.27, 0.47, 0.50], h1: [0.27, 0.47, 0.50], mitt: ['cup', 'cup'] },
-  shut: { shutL: 1, shutR: 1, nod: 0.14, squash: 0.97, h0: [-0.10, 0.36, 0.42], h1: [0.10, 0.36, 0.42] },
+  shut: { squeeze: 1, lid: 1.4, nod: 0.14, squash: 0.97, h0: [-0.10, 0.36, 0.42], h1: [0.10, 0.36, 0.42] },
   reach: { lid: 0.45, el: 0.2, az: -0.35, yaw: -0.25, pitch: 0.14, lean: -0.08, h0: [-0.66, 0.96, 0.42], h1: [0.66, 0.34, 0.20], mitt: ['fist', 'open'] },
 };
 
@@ -45,7 +45,7 @@ const GROUP = {
   head: { delay: 0.08, period: 0.46, z: 0.62, ant: 0.08 }, body: { delay: 0.14, period: 0.56, z: 0.58, ant: 0.11 },
   arms: { delay: 0.17, period: 0.46, z: 0.55, ant: 0.12 },
 };
-const CH = { az: 'eyes', el: 'eyes', lid: 'lids', scale: 'lids', shutL: 'lids', shutR: 'lids', tilt: 'lids', nod: 'head', headTilt: 'head',
+const CH = { az: 'eyes', el: 'eyes', lid: 'lids', scale: 'lids', shutL: 'lids', shutR: 'lids', squeeze: 'lids', tilt: 'lids', nod: 'head', headTilt: 'head',
   step: 'body', squash: 'body', lean: 'body', pitch: 'body', yaw: 'body', chest: 'body', world: 'body', h0: 'arms', h1: 'arms' };
 
 const target = (b) => ({ ...BASE, ...POSES[b.pose ?? 'neutral'], ...b });
@@ -106,7 +106,7 @@ export function act(THREE, t, beats, opts = {}) {
     nod: s.nod + 0.012 * Math.sin(TAU * ((t - 0.25) / BREATH) + 0.9) * idle, headTilt: s.headTilt - 0.010 * Math.sin(TAU * (t - 0.3) / 6.3) * idle };
   const blink = blinkAt(t, seed) * idle;
   pose.eyes = [-1, 1].map((side, i) => ({ az: side * 0.36 + s.az, el: s.el, lid: clamp(s.lid, 0, 1.4) + (1.92 - clamp(s.lid, 0, 1.4)) * blink, scale: s.scale,   // a blink is the lid coming down, not the smiling arc of a wink
-    shut: clamp(i ? s.shutR : s.shutL, 0, 1), tilt: -side * s.tilt }));
+    shut: clamp(i ? s.shutR : s.shutL, 0, 1), squeeze: clamp(s.squeeze, 0, 1), tilt: -side * s.tilt }));
   // arms: they lag the body a little, and hang on to their own speed
   const dx = -0.5 * (s.lean - at('lean', t - 0.10)), dy = -0.45 * (s.squash - at('squash', t - 0.09)) + 0.008 * breath * idle;
   pose.hands = ['h0', 'h1'].map((k) => {
@@ -135,6 +135,44 @@ export function armAcross(at) {
 }
 // the same mitten lifting off and patting down, `lift` 0..1
 export function patAt(at, lift) { const a = armAcross(at); a.h1 = [a.h1[0] - 0.09, at[1] + 0.80 + 0.16 * lift, at[2] + 0.30]; a.via = [null, [at[0] - 0.28, at[1] + 0.82 + 0.1 * lift, at[2] + 0.34]]; return a; }
+
+// Holding someone out to one side by both flanks, then letting go. The lead turns towards them, so one mitten is on the
+// near flank and one on the far flank and the arms never cross. At `open` both mittens spread in 8 frames and the arms
+// stay exactly where they were (move nothing else for at least 0.3 s). Positions are stage space, relative to the tug:
+// pass the lead's position; put the suit at `suitAt` until the release, and give the lead `pose`.
+export function holdOut(t, { lead = [0, 0, 0], yaw = 0.8, dist = 0.95, y = 0.62, half = 0.34, open = Infinity } = {}) {
+  const k = smooth(open, open + 8 / 30, t), c = Math.cos(yaw), sn = Math.sin(yaw);
+  const own = (x, z) => [x * c - z * sn, x * sn + z * c];                 // stage direction -> the lead's own space
+  const at = [sn * dist, c * dist];                                       // where he is, from her
+  const dir = (x, yy, z) => { const [u, w] = own(x, z); return [u, yy, w]; };
+  const hands = [-1, 1].map((side) => { const [x, z] = own(at[0] + side * (half + 0.07 * k), at[1] - side * 0.04); return [x, y, z]; });
+  return {
+    // hold: flat against his two flanks as the camera sees them, fingers up. open: spread, palms to the camera
+    pose: { yaw, hands, mitt: k > 0.25 ? ['splay', 'splay'] : ['open', 'open'],
+      mittAim: [-1, 1].map((side) => ({ y: dir(side * 0.6 * k, 0.8, 0.25), z: dir(-side * (1 - 0.6 * k), 0, -0.35 + 1.35 * k) })) },
+    suitAt: [lead[0] + at[0], lead[1] + y - 0.31, lead[2] + at[1]],
+    open: k,
+  };
+}
+
+// Shutting the empty helmet while he is held (suit pose.helmet = 'visor'). Her screen-right mitten leaves his flank,
+// finds the visor's corner, draws it down (slower at the end) and goes back before the release.
+// lead: her stage position; suit: his, this frame; pose: her fields so far (yaw, hands, mitt, mittAim), e.g. holdOut's.
+// Returns visor (1 raised, 0 shut: give it to the suit at every t) and the fields to merge over her pose.
+export const VISOR = { leave: 33.45, find: 33.62, shut: 34.10, back: 34.38 };   // the seating click belongs at `shut`
+export function closeVisor(t, { lead = [0, 0, 0], suit = [0, 0, 0], pose = {}, T = VISOR } = {}) {
+  const start = T.shut - 0.45, u = clamp((t - start) / 0.45, 0, 1), drawn = u * u * u * u - 4 * u * u * u + 4 * u * u;   // eases in, long soft end
+  const visor = 1 - (u >= 1 ? 1 : drawn);
+  const k = smooth(T.leave, T.find, t) * (1 - smooth(T.shut + 0.04, T.back, t));
+  if (k <= 0 || !pose.hands) return { visor, pose: {} };
+  const yaw = pose.yaw ?? 0, c = Math.cos(yaw), n = Math.sin(yaw), own = (v) => [v[0] * c - v[2] * n, v[1], v[0] * n + v[2] * c];
+  const at = suit.map((v, i) => v - lead[i]), edge = own([at[0] + 0.34, at[1] + 0.62 - 0.20 * (1 - visor), at[2] + 0.22]);
+  const hands = pose.hands.map((h) => [...(h.isVector3 ? h.toArray() : h)]);
+  hands[1] = hands[1].map((v, i) => lerp(v, edge[i], k));
+  const mitt = [...(pose.mitt ?? ['rest', 'rest'])], aim = [...(pose.mittAim ?? [null, null])];
+  if (k > 0.5) { mitt[1] = 'splay'; aim[1] = { y: own([-0.93, 0.25, 0.12]), z: own([0, -0.2, -1]) }; }
+  return { visor, pose: { hands, mitt, mittAim: aim } };
+}
 
 // ---- speech without lips. Times are seconds in the film; [time, stress] per syllable (1 = stressed). Timings only, no words:
 // they are estimated inside each line's window in the voice score and must be replaced by the recorded take's onsets.

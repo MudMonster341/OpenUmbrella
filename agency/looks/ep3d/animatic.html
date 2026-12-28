@@ -34,9 +34,10 @@ if (new URLSearchParams(location.search).get('sets') !== 'standin') {
 const out = document.createElement('canvas'); out.width = W; out.height = FH; document.body.appendChild(out); const g = out.getContext('2d');
 let ray = null;
 if (new URLSearchParams(location.search).get('hole') === null) {
-  try { const h = await import('./hole.js'); ray = { renderer, hole: h.buildRayHole(THREE, renderer, { bed: false }) }; window.__cast = (window.__cast ?? 'standins') + ' + hole.js'; }
+  try { const h = await import('./hole.js'); ray = { renderer, hole: h.buildRayHole(THREE, renderer) }; window.__cast = (window.__cast ?? 'standins') + ' + hole.js'; }
   catch (e) { window.__castError = (window.__castError ?? '') + ' hole: ' + e.message; }
 }
+try { const a = await import('./acting.js'); parts.acting = { blinkAt: a.blinkAt, BREATH: a.BREATH }; } catch (e) { window.__castError = (window.__castError ?? '') + ' acting: ' + e.message; }
 try { parts.things = (await import('./props.js')).buildProps(THREE, 1); } catch (e) { window.__castError = (window.__castError ?? '') + ' props: ' + e.message; }
 const stage = buildStage(THREE, parts, { banner: data.BANNER, ray });
 
@@ -46,6 +47,9 @@ function captions(t) {
     g.font = `900 ${40 * U}px "Arial Black", Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
     const max = W * 0.6, lines = [''];
     for (const w of c.text.split(' ')) { const l = lines[lines.length - 1], n = l ? l + ' ' + w : w; if (l && g.measureText(n).width > max) lines.push(w); else lines[lines.length - 1] = n; }
+    if (c.dim) { const cy = c.y * FH, ry = (lines.length * 46 * U) / 2 + 34 * U;   // hang a shade behind the words so no bulb touches a letter
+      g.save(); g.translate(W / 2, cy); g.scale(W * 0.40, ry); const d = g.createRadialGradient(0, 0, 0, 0, 0, 1); d.addColorStop(0, 'rgba(6,6,14,0.86)'); d.addColorStop(0.7, 'rgba(6,6,14,0.78)'); d.addColorStop(1, 'rgba(6,6,14,0)');
+      g.fillStyle = d; g.fillRect(-1, -1, 2, 2); g.restore(); }
     lines.forEach((l, i) => { const y = c.y * FH + (i - (lines.length - 1) / 2) * 46 * U; g.lineJoin = 'round'; g.strokeStyle = '#05050a'; g.lineWidth = 9 * U; g.strokeText(l, W / 2, y, max); g.fillStyle = '#fff'; g.fillText(l, W / 2, y, max); });
   }
 }

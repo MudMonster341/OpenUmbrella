@@ -58,6 +58,10 @@ export function buildStage(T, parts, data = {}) {
     [-11, 6, -20, 1.2], [10, -7, -17, 1.1], [-4, -12, -22, 1.2], [1.5, 2.2, -26, 1.3], [13, 1, -24, 1.2], [-14, -1, -26, 1.3],
     [6.5, -14, -26, 1.2], [-6.5, 11, -28, 1.3], [-6, -3, -5.5, 0.6], [6.2, 3.2, -5, 0.6], [-7, -16, -9, 0.9], [8, 14, -10, 1]];
 
+  // the real town (sets.js): one instance; its own sky is off because the ray pass paints the sky
+  const town = parts.sets?.buildTown ? parts.sets.buildTown(T, { count: 300, clear: 18, sky: false, cameras: [[0, 2, 7]], focus: [0, -4, -34] }) : null;
+  if (town) scene.add(town.group);
+
   // --- cake, safe, banner, line -----------------------------------------------------------------------------------
   const cake = group(); const cakeIn = group(cake);
   cyl(0.24, 0.24, 0.025, pew, [0, -0.085, 0], cakeIn, 18); cyl(0.19, 0.19, 0.13, flat('#f3d9c8'), [0, -0.005, 0], cakeIn, 16);
@@ -67,6 +71,8 @@ export function buildStage(T, parts, data = {}) {
   const flame = group(cakeIn, [0, 0.245, 0]); { const f = mesh(new T.SphereGeometry(0.035, 8, 8), basic('#FFA51F'), [0, 0.02, 0], flame); f.scale.set(1, 1.8, 1); mesh(new T.SphereGeometry(0.018, 6, 6), basic('#fff3c4'), [0, 0.01, 0.028], flame);
     mesh(new T.SphereGeometry(0.11, 10, 8), basic('#FFA51F', { transparent: true, opacity: 0.16, depthWrite: false }), [0, 0.02, 0], flame); }
   const candleLight = new T.PointLight('#ffb050', 0, 3, 1.6); scene.add(candleLight);
+  const lamp2 = new T.PointLight('#ffb266', 0, 4, 1.6); scene.add(lamp2);      // a warm key a shot can place
+  let bulbs = null, ice = null;                                                // the cab's string bulbs, the lead's icing mesh
   const safe = group(); box(0.48, 0.48, 0.44, flat('#6d8794'), [0, 0, 0], safe); box(0.38, 0.38, 0.03, flat('#a9c0ca'), [0, 0, 0.23], safe);
   { const brass = flat('#d0a84a', { roughness: 0.4 }); const d = cyl(0.085, 0.085, 0.05, brass, [-0.06, 0.02, 0.26], safe); d.rotation.x = Math.PI / 2; box(0.03, 0.17, 0.04, brass, [0.11, 0, 0.26], safe); }
 
@@ -174,7 +180,9 @@ export function buildStage(T, parts, data = {}) {
   function apply(S) {
     scene.background.set(S.bg ?? '#10132a');
     const L = S.light ?? {};
-    hemi.color.set(L.sky ?? '#7f97d8'); hemi.intensity = L.fill ?? 1.0; key.color.set(L.key ?? '#ffd9ae'); key.intensity = L.keyI ?? 2.0;
+    hemi.color.set(L.sky ?? '#7f97d8'); hemi.intensity = L.fill ?? 1.0; key.color.set(L.key ?? '#ffd9ae'); key.intensity = L.keyI ?? 2.0; key.position.set(...(L.keyPos ?? [-2.5, 3, 4]));
+    lamp2.intensity = S.lamp?.i ?? 0; if (S.lamp) { lamp2.position.set(...S.lamp.pos); lamp2.color.set(S.lamp.color ?? '#ffb266'); }
+    if (!bulbs && cab) { bulbs = []; cab.group.traverse((o) => { if (o.isMesh && o.geometry.parameters?.radius === 0.027) bulbs.push(o); }); if (S.bulb && !bulbs.length) console.error('no string bulbs found'); }
     rose.color.set(L.roseCol ?? '#ff5c7a'); rose.intensity = L.rose ?? 0.5;
 
     if (place(tug, S.tug)) {
@@ -188,11 +196,18 @@ export function buildStage(T, parts, data = {}) {
     for (const [name, part] of [['lead', lead], ['suit', suit], ['kid', kid]]) if (place(H[name], S[name], parentOf(S[name]))) { const p = vecs(S[name].pose);
       // cast.js: eyes stop at the edge of the glass as this camera sees them; light shows through the empty suit
       if (name === 'lead') p.keep = Math.atan2(S.cam.pos[0] - S.lead.pos[0] - (S.tug?.pos?.[0] ?? 0), S.cam.pos[2] - S.lead.pos[2] - (S.tug?.pos?.[2] ?? 0)) - (p.yaw ?? 0);
-      if (name === 'suit' && p.hollow !== undefined) p.inner = p.hollow ? { k: p.hollow, back: 2.8, sway: -0.15 + 0.4 * Math.sin((S.t ?? 0) * 1.7), color: S.inner ?? '#FFE9DC' } : 0;
+      if (name === 'suit' && p.hollow !== undefined) p.inner = p.hollow ? { k: p.hollow, sway: -0.15 + 0.45 * Math.sin((S.t ?? 0) * 1.7) } : 0;   // cast.js owns the dim interior
+      // acting.js idle layer: she breathes, and blinks when the shot is not already doing something with her eyes
+      if (name === 'lead' && parts.acting) { const tt = S.t ?? 0, breath = Math.sin(2 * Math.PI * tt / parts.acting.BREATH + 0.9);
+        p.squash = (p.squash ?? 1) * (1 + 0.010 * breath); p.lean = (p.lean ?? 0) + 0.006 * Math.sin(2 * Math.PI * tt / 6.3);
+        const b = parts.acting.blinkAt(tt, 7); if (b > 0 && p.eyes) p.eyes = p.eyes.map((e) => (e.shut ? e : { ...e, lid: (e.lid ?? 1) + (1.92 - (e.lid ?? 1)) * b })); }
       part.set(p); if (name === 'suit') hollow(p.hollow ?? 0); }
     if (place(H.hole, S.hole)) hole.set(S.hole.pose);
     if (place(H.bed, S.bed)) bed.set(S.bed.pose);
     if (place(cake, S.cake, parentOf(S.cake))) { const sq = S.cake.squash ?? 1; cakeIn.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq)); const f = S.cake.flame ?? 1; flame.visible = f > 0.02; flame.scale.setScalar(Math.max(f, 0.001)); flame.rotation.z = S.cake.bend ?? 0; props?.cake.set({ flame: f, bend: S.cake.bend ?? 0 }); }
+    bulbs?.forEach((b, i) => { b.visible = !(S.bulb && S.bulb.i === i && !S.bulb.on); });
+    if (!ice) lead.group.traverse((o) => { if (o.isMesh && o.material?.customProgramCacheKey?.() === 'castIcing') ice = o; });
+    if (ice) ice.position.y = S.lead?.iceUp ?? 0;
     scene.updateMatrixWorld(true);
     candleLight.intensity = cake.visible && flame.visible ? 1.3 * flame.scale.x : 0;
     if (cake.visible) flame.getWorldPosition(candleLight.position);
@@ -207,8 +222,11 @@ export function buildStage(T, parts, data = {}) {
         M.position.copy(p); M.quaternion.setFromUnitVectors(up, dirV); M.rotateX(i % 2 ? Math.PI / 2 : 0); M.scale.set(size * Math.max(1, len / n / (0.22 * size)), size, size); M.updateMatrix(); links.setMatrixAt(nl++, M.matrix); }
     };
     for (const c of S.chains ?? []) chain(c.from, c.to, c.sag, c.size);
+    if (town) { town.group.visible = !!S.town;
+      if (S.town) { town.group.position.set(...(S.town.pos ?? [0, 0, 0])); town.group.position.y += S.town.rise ?? 0;
+        town.set({ t: S.town.t ?? S.t ?? 0, swing: Math.max(0.035, S.town.swing ?? 0), moon: S.town.moon ?? true, furnace: false }); } }
     towns.forEach((g, i) => {
-      g.visible = !!S.town; if (!S.town) return;
+      g.visible = !!S.town && !town; if (!g.visible) return;
       const [x, y, z, s] = (S.town.layout ?? LAYOUT)[i] ?? [0, -999, 0, 0.01], o = S.town.pos ?? [0, 0, 0], sw = (S.town.swing ?? 0) * Math.sin((S.town.t ?? 0) * 8 + i);
       const top = 9 * s, px = x + o[0] + Math.sin(sw) * top, py = y + o[1] + top * (1 - Math.cos(sw)), pz = z + o[2];
       g.position.set(px, py, pz); g.scale.setScalar(s); g.rotation.set(0, (hash(i) - 0.5) * 0.7, sw);
@@ -248,28 +266,38 @@ export function buildStage(T, parts, data = {}) {
   if (data.ray) {
     const { renderer, hole: rh } = data.ray, size = renderer.getSize(new T.Vector2());
     const rt = new T.WebGLRenderTarget(size.x, size.y, { type: T.HalfFloatType, depthBuffer: true });
-    const quad = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { tex: { value: rt.texture } },
+    const quad = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { tex: { value: rt.texture }, wash: { value: new T.Vector4() }, dof: { value: new T.Vector4() }, texel: { value: new T.Vector2(1 / size.x, 1 / size.y) } },
       vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: `uniform sampler2D tex; varying vec2 v;
+      fragmentShader: `uniform sampler2D tex; uniform vec4 wash, dof; uniform vec2 texel; varying vec2 v;
         float soft(float x){ return x < 0.5 ? x : 0.5 + 0.5*(1.0-exp(-(x-0.5)/0.5)); }
-        void main(){ vec3 c = texture2D(tex, v).rgb*1.06; float pk = max(c.r, max(c.g, c.b));
+        void main(){ vec3 c = texture2D(tex, v).rgb;
+          // depth of field on the background layer: from dof.x to dof.y up the frame it blurs (dof.z px) and dims (dof.w)
+          if (dof.z > 0.0) { float k = smoothstep(dof.x, dof.y, v.y);
+            if (k > 0.001) { c = vec3(0.0); for (int i = 0; i < 40; i++) { float a = float(i)*2.39996, r = sqrt((float(i) + 0.5)/40.0)*dof.z*k; c += texture2D(tex, v + vec2(cos(a), sin(a))*r*texel).rgb; } c /= 40.0; }
+            c *= mix(1.0, dof.w, k); }
+          c *= 1.06; float pk = max(c.r, max(c.g, c.b));
           c = mix(c*(soft(pk)/max(pk,1e-5)), vec3(soft(c.r), soft(c.g), soft(c.b)), 0.55); c = clamp(c, 0.0, 1.0);
           vec3 s = mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4))-0.055, step(0.0031308, c)); s = mix(s, s*s*(3.0-2.0*s), 0.2);
-          gl_FragColor = vec4(vec3(0.006,0.007,0.01) + s*vec3(0.93,0.922,0.905), 1.0); }` }));
+          s = vec3(0.006,0.007,0.01) + s*vec3(0.93,0.922,0.905);
+          gl_FragColor = vec4(mix(s, wash.rgb, wash.a*(1.0 - 0.35*v.y)), 1.0); }` }));
     const qs = new T.Scene(); qs.add(quad); const flatCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const W = new T.Vector3(0, 1, 0), F = new T.Vector3(), R = new T.Vector3(), r0 = new T.Vector3(), u0 = new T.Vector3();
     ray = (rdr, S) => {
-      const unit = S.hole.scale / 2.6, P = camera.position.clone().sub(new T.Vector3(...S.hole.pos)).divideScalar(unit);
-      camera.getWorldDirection(F); R.setFromMatrixColumn(camera.matrixWorld, 0);
+      camera.getWorldDirection(F);
+      // no hole in the shot: the same pass gives the real sky, seen from far off and facing away from the hole
+      const unit = S.hole ? S.hole.scale / 2.6 : 1;
+      const P = S.hole ? camera.position.clone().sub(new T.Vector3(...S.hole.pos)).divideScalar(unit) : F.clone().multiplyScalar(60);
+      quad.material.uniforms.wash.value.set(...(S.wash ?? [0, 0, 0, 0])); quad.material.uniforms.dof.value.set(...(S.dof ?? [0, 0, 0, 1])); R.setFromMatrixColumn(camera.matrixWorld, 0);
       r0.crossVectors(F, W).normalize(); u0.crossVectors(r0, F);
-      const pose = { ...S.hole.pose, fast: true }; delete pose.gap; if (S.hole.pose.gap?.centre) pose.gap = S.hole.pose.gap;
+      const pose = S.hole ? { fast: true, ...S.hole.pose } : { t: 0, disk: 0, sky: 1, toys: 0, fast: true, pal: S.pal ?? 0 };
+      if (!pose.gap?.centre) delete pose.gap;
       rh.set(pose);
       rh.render(rt, { pos: P.toArray(), target: P.clone().addScaledVector(F, 10).toArray(), roll: Math.atan2(R.dot(u0), R.dot(r0)), vfov: camera.fov * Math.PI / 180, centre: [0, 0] });
       rdr.setRenderTarget(null); rdr.render(qs, flatCam);
     };
   }
   function render(renderer) {
-    if (!ray || !state.hole) { renderer.autoClear = true; renderer.render(scene, camera); return; }
+    if (!ray) { renderer.autoClear = true; renderer.render(scene, camera); return; }
     ray(renderer, state);
     const bg = scene.background; scene.background = null; H.hole.visible = false;
     renderer.autoClear = false; renderer.clearDepth(); renderer.render(scene, camera); renderer.autoClear = true;

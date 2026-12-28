@@ -1,0 +1,390 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>final</title>
+<style>html,body{margin:0;padding:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.181.2/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.181.2/examples/jsm/"}}</script>
+</head><body><script type="module">
+// Final-quality renderer: plays the animatic's shot data through film.js, then lights and finishes it here.
+// Nothing else is edited. Per frame: K ray-traced hole layers, N geometry sub-samples (shutter time, lens, pixel,
+// light-direction jitter) into a float accumulation buffer, then bloom, filmic curve, grade, grain and dither.
+// ?shots=<url> (private) &cap=1 bakes captions in. Deterministic in t.
+import * as T from 'three';
+import { buildStage } from './film.js';
+import * as standins from './standins.js';
+import { buildFx } from './final_fx.js';
+
+const Q = new URLSearchParams(location.search);
+const data = await import(new URL(Q.get('shots'), location.href).href);
+const W = 1080, H = 1920, SHUTTER = 1 / 120;
+const renderer = new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+
+// ------------------------------------------------------------------ parts (as in the animatic)
+const got = {};
+const keep = (name, build) => (...a) => (got[name] = build(...a));
+let parts = { ...standins, buildHole: keep('hole', standins.buildGoldHole) };
+const errors = [];
+try {
+  const c = await import('./cast.js');
+  const probe = new T.Scene(); for (const f of [c.buildLead, c.buildSuit, c.buildKid]) probe.add(f(T).group);
+  renderer.compile(probe, new T.PerspectiveCamera()); renderer.render(probe, new T.PerspectiveCamera());
+  parts = { ...parts, buildLead: keep('lead', c.buildLead), buildSuit: keep('suit', c.buildSuit), buildKid: keep('kid', c.buildKid) };
+} catch (e) { errors.push('cast: ' + e.message); }
+try { parts.sets = await import('./sets.js'); } catch (e) { errors.push('sets: ' + e.message); }
+try { const a = await import('./acting.js'); parts.acting = { blinkAt: a.blinkAt, BREATH: a.BREATH }; } catch (e) { errors.push('acting: ' + e.message); }
+try { parts.things = (await import('./props.js')).buildProps(T, 1); } catch (e) { errors.push('props: ' + e.message); }
+const rayHole = (await import('./hole.js')).buildRayHole(T, renderer);
+
+// film.js builds the hole camera and pose inside its own render(); a recording stand-in hands them to us
+let shot = null, pose = null;
+const proxyHole = { set(p) { pose = p; }, render(_, cam) { shot = cam; } };
+const fake = { getSize: (v) => v.set(W, H), setRenderTarget() {}, render() {}, clearDepth() {}, autoClear: true };
+const stage = buildStage(T, parts, { banner: data.BANNER, ray: { renderer: fake, hole: proxyHole } });
+const { scene, camera } = stage;
+
+// ------------------------------------------------------------------ our lights
+const find = (t) => scene.children.filter(t);
+const hemi = find((o) => o.isHemisphereLight)[0];
+const [key, under] = find((o) => o.isDirectionalLight);
+const candle = find((o) => o.isPointLight)[0];
+const dirLight = (color, shadow) => { const l = new T.DirectionalLight(color, 0); scene.add(l, l.target); if (shadow) l.castShadow = true; return l; };
+const back2 = dirLight('#ff962e'), sky = dirLight('#9fb2ea', true), rim = dirLight('#9ab8ff'), gold = dirLight('#ffb765');
+scene.add(key.target);
+for (const [l, size, bias] of [[key, 2048, -0.0004], [sky, 1024, -0.0008]]) {
+  l.castShadow = true; l.shadow.mapSize.set(size, size); l.shadow.bias = bias; l.shadow.normalBias = 0.018; l.shadow.radius = 2.5;
+}
+const pointL = (color, dist) => { const l = new T.PointLight(color, 0, dist, 1.8); scene.add(l); return l; };
+const faceLead = pointL('#ffe2c8', 2.6), faceSuit = pointL('#ffd9b4', 1.7);
+const pools = Array.from({ length: 4 }, () => pointL('#ffc98a', 2.3));
+
+// cool edge light on the characters only (fresnel), so they lift off the dark
+const rimU = { uRimC: { value: new T.Color('#6f93ff') }, uRimD: { value: new T.Vector3(1, 0.4, 0) }, uRimW: { value: new T.Color(0, 0, 0) } };
+function addRim(root, k) {
+  const seen = new Set();
+  root.traverse((o) => { for (const m of [o.material].flat()) {
+    if (!m?.isMeshStandardMaterial || m.transparent || seen.has(m) || m.userData.rimmed) continue;
+    seen.add(m); m.userData.rimmed = true;
+    const prev = m.onBeforeCompile, id = m.customProgramCacheKey() + String(prev);
+    m.onBeforeCompile = function (s, r) {
+      prev.call(this, s, r); s.uniforms.uRimC = rimU.uRimC; s.uniforms.uRimD = rimU.uRimD; s.uniforms.uRimW = rimU.uRimW; s.uniforms.uRimK = { value: k };
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uRimC, uRimD, uRimW; uniform float uRimK;')
+        .replace('#include <opaque_fragment>', `{ float f = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+          outgoingLight += uRimC * uRimK * f * (0.18 + smoothstep(-0.3, 0.8, dot(normal, uRimD))) + uRimW * uRimK * f * smoothstep(0.15, 0.95, dot(normal, vec3(-0.93, 0.35, 0.1))); }\n#include <opaque_fragment>`);
+    };
+    m.customProgramCacheKey = () => id + 'rim';
+    m.needsUpdate = true;
+  } });
+}
+for (const n of ['lead', 'suit', 'kid']) if (got[n]) addRim(got[n].group, n === 'kid' ? 0.3 : 0.62);
+function addEyes(root, spill) {
+  const seen = new Set();
+  root.traverse((o) => { const m = o.material; if (!m?.userData?.uni?.uEye || seen.has(m)) return; seen.add(m);
+    const prev = m.onBeforeCompile, id = m.customProgramCacheKey();
+    m.onBeforeCompile = function (s, r) {
+      prev.call(this, s, r); s.uniforms.uSpill = { value: new T.Color(...spill) };
+      s.fragmentShader = s.fragmentShader.replace('float cSpill;', 'float cSpill; float cCatch, cGlow; uniform vec3 uSpill;')
+        .replace('cSpill = 0.0;', 'cSpill = 0.0; cCatch = 0.0; cGlow = 0.0;')
+        .replace('if (a > cMask) { cMask = a; cShade = g; }', `if (a > cMask) { cMask = a; cShade = g; }
+          cCatch = max(cCatch, a*(1.0 - smoothstep(0.5, 0.8, S.y))*(1.0 - smoothstep(0.13, 0.22, length(vec2(x, y) - R*vec2(-0.30, -0.28 + 0.5*(1.0 - min(S.x, 1.0))))/R)));
+          cCatch = max(cCatch, 0.7*a*(1.0 - S.y)*(1.0 - smoothstep(0.05, 0.11, length(vec2(x, y) - R*vec2(0.30, -0.45))/R)));
+          cGlow += E.w*(1.0 - S.y)*exp(-pow(max(round_, 0.0)/(R*0.85), 2.0));`)
+        .replace('#include <opaque_fragment>', 'outgoingLight += uSpill*min(cGlow, 1.0)*(1.0 - cMask) + vec3(2.6, 2.7, 2.8)*cCatch;\n#include <opaque_fragment>');
+    };
+    m.customProgramCacheKey = () => id + 'eye'; m.needsUpdate = true;
+  });
+}
+if (got.lead) addEyes(got.lead.group, [0.034, 0.048, 0.008]);
+if (got.suit) addEyes(got.suit.group, [0.070, 0.038, 0.004]);
+const fx = buildFx(T); scene.add(fx.group);
+const bits = find((o) => o.isInstancedMesh && o.geometry.type === 'TetrahedronGeometry')[0];
+const balls = find((o) => o.isInstancedMesh && o.geometry.type === 'SphereGeometry')[0];
+let flameProp = null, flameStand = null;
+
+// ------------------------------------------------------------------ one-off dressing of whatever is in the scene
+let townRoot = null;
+function dress() {
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const m = [o.material].flat()[0];
+    if (!o.userData.dressed) {
+      o.userData.dressed = true;
+      const solid = m && !m.transparent && !m.isShaderMaterial && !m.isMeshBasicMaterial;
+      o.castShadow = solid && !(o.isInstancedMesh && o.count > 200); o.receiveShadow = solid;
+    }
+    if (o.isInstancedMesh && m?.isMeshBasicMaterial && !m.userData.dressed) {          // flecks and steam: soft, not paper-white
+      m.userData.dressed = true; m.color.setScalar(o.geometry.type === 'SphereGeometry' ? 0.55 : 0.8); }
+    if (m?.uniforms?.bend && m.uniforms.t && !m.userData.dressed_fx && o.parent !== fx.group) flameProp = { group: o.parent, m };
+    if (m?.isMeshBasicMaterial && m.transparent && o.geometry.parameters?.radius === 0.11) flameStand = o.parent;
+    if (m && !m.userData.food && m.isMeshPhysicalMaterial) {
+      const hex = m.color.getHexString();
+      if (hex === 'f1e9e4') {                                          // icing: cool cream, glossy, light in its edges
+        m.userData.food = true; m.color.set('#d3e0ee'); m.roughness = 0.2; m.clearcoat = 0.9; m.clearcoatRoughness = 0.1; m.emissive.set('#ffe9d2'); m.emissiveIntensity = 0.018; m.envMapIntensity = 0.6;
+        const prev = m.onBeforeCompile, id = m.customProgramCacheKey();
+        m.onBeforeCompile = function (s, r) { prev.call(this, s, r); s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight += vec3(0.20, 0.11, 0.055)*pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5);\n#include <opaque_fragment>'); };
+        m.customProgramCacheKey = () => id + 'ice'; m.needsUpdate = true;
+      } else if (hex === 'c9948c') { m.userData.food = true; m.color.set('#a9634f'); }
+    }
+    if (!m || m.userData.dressed) return;
+    m.userData.dressed = true;
+    if (m.isShaderMaterial) {            // written for a direct-to-screen pass: bring their colours back into linear light
+      const i = m.fragmentShader.lastIndexOf('}');
+      m.fragmentShader = m.fragmentShader.slice(0, i) + ' gl_FragColor.rgb = pow(max(gl_FragColor.rgb, 0.0), vec3(2.2))*1.25; }';
+      m.needsUpdate = true;
+    } else if (m.isMeshBasicMaterial && !m.map && !m.transparent && !o.isInstancedMesh) {
+      const c = m.color; if (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.5) c.multiplyScalar(1.35);   // lamps glow
+    }
+  });
+}
+
+// ------------------------------------------------------------------ per sample
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+const V = new T.Vector3(), A = new T.Vector3(), B = new T.Vector3(), fwd = new T.Vector3(), right = new T.Vector3(), up = new T.Vector3();
+const aim = (l, c, x, y, z) => { l.target.position.copy(c); l.position.set(x, y, z).normalize().multiplyScalar(12).add(c); l.target.updateMatrixWorld(); l.updateMatrixWorld(); };
+function frameShadow(l, half) { const s = l.shadow.camera; if (s.right === half) return; s.left = s.bottom = -half; s.right = s.top = half; s.near = 0.5; s.far = 30; s.updateProjectionMatrix(); }
+const inView = (p) => { V.copy(p).project(camera); return Math.abs(V.x) < 1.05 && Math.abs(V.y) < 1.05 && V.z < 1; };
+
+function setState(t) { const S = { t, ...data.stateAt(t) }; stage.apply(S); return S; }
+
+function lining() {
+  got.suit?.group.traverse((o) => { const m = o.material; if (!m?.isMeshPhysicalMaterial || m.userData.lined || !String(m.customProgramCacheKey()).includes('castPad')) return;
+    if (!['a2a5ae', '40567e', '2a3a58'].includes(m.color.getHexString())) return;
+    m.userData.lined = true; m.emissive.set('#cdb094'); m.emissiveIntensity *= 1.9; });
+}
+function extras(S) {
+  if (bits) bits.visible = false; if (balls) balls.visible = false;
+  fx.particles(S, balls);
+  if (flameStand) flameStand.visible = false;
+  let lit = 0;
+  if (flameProp) { const g = flameProp.group; let shown = g.visible; for (let o = g.parent; o; o = o.parent) shown &&= o.visible;
+    lit = shown ? g.scale.x : 0; g.visible = false; g.getWorldPosition(A);
+    fx.candle(A, lit, flameProp.m.uniforms.bend.value, S.t); }
+  else fx.candle(null, 0, 0, S.t);
+}
+
+function light(S, i, N) {
+  const j = (b) => halton(i + 1, b) - 0.5;
+  camera.getWorldDirection(fwd); right.setFromMatrixColumn(camera.matrixWorld, 0); up.setFromMatrixColumn(camera.matrixWorld, 1);
+  const holder = (n) => got[n]?.group.parent;
+  const shown = (n) => holder(n)?.visible && got[n].group.visible !== false;
+  const heads = {};
+  for (const [n, y] of [['lead', 0.98], ['suit', 0.52], ['kid', 0.3]]) if (shown(n)) heads[n] = got[n].group.localToWorld(new T.Vector3(0, y, 0));
+  // where the action is, for the shadow boxes and the focus
+  const look = new T.Vector3(...S.cam.look), tug = S.tug ? new T.Vector3(...(S.tug.pos ?? [0, 0, 0])).add(A.set(0, 0.5, 0)) : null;
+  const dist = camera.position.distanceTo(look), centre = tug && camera.position.distanceTo(tug) < 16 ? tug : look;
+  const half = dist > 8 ? 5 : 2.8;
+  frameShadow(key, half); frameShadow(sky, half);
+  const L = S.light ?? {};
+  hemi.intensity = (L.fill ?? 1) * 0.42; hemi.groundColor.set('#3a2130');
+  key.intensity = (L.keyI ?? 2) * 0.76; key.color.set(L.key ?? '#ffd9ae');
+  aim(key, centre, -2.5 + 0.9 * j(2), 3.2 + 0.7 * j(3), 3.4 + 0.9 * j(5));
+  // a sky light from a different direction each sample: soft contact shadows and occlusion
+  const r = Math.sqrt(halton(i + 1, 7)) * 0.95, a = 6.28318 * halton(i + 1, 11);
+  sky.intensity = (L.fill ?? 1) * 0.85; aim(sky, centre, r * Math.cos(a), Math.sqrt(1 - r * r) + 0.25, r * Math.sin(a) + 0.3);
+  // the hole's light, from below and behind the ship, and a little onto the faces
+  const hot = S.hole ? 0.55 + 0.25 * ((S.hole.pose?.glow ?? 1) - 1) : 0.2;
+  gold.intensity = hot * 1.35; aim(gold, centre, 0.55 + 0.3 * j(3), -1, -0.25 + 0.4 * j(5));
+  const fk = 1 + 0.10 * Math.sin(S.t * 7.3) + 0.07 * Math.sin(S.t * 13.1 + 1) + 0.04 * Math.sin(S.t * 23.7 + 2);
+  gold.intensity *= fk; back2.intensity = S.hole ? 1.15 * fk : 0; B.copy(fwd).addScaledVector(up, 0.4).addScaledVector(right, -0.6); aim(back2, centre, B.x, B.y, B.z);
+  rimU.uRimW.value.set('#ff8422').multiplyScalar(S.hole ? 1.6 * fk : 0);
+  under.intensity = (L.rose ?? 0.5) * 0.55 + (S.hole ? 0.25 : 0); under.color.set(L.roseCol ?? '#ff8a6a');
+  // cool moon rim from behind, on the side away from the key
+  rim.intensity = 2.3;
+  B.copy(fwd).multiplyScalar(0.85).addScaledVector(right, 0.75).addScaledVector(up, 0.55); aim(rim, centre, B.x, B.y, B.z);
+  rimU.uRimD.value.set(0.9, 0.45, 0.1).normalize();
+  // faces: a small soft lamp by each head, above and towards the lens
+  for (const [l, n, k, off] of [[faceLead, 'lead', 0.55, 0.9], [faceSuit, 'suit', 0.42, 0.5]]) {
+    l.intensity = heads[n] ? k : 0;
+    if (heads[n]) l.position.copy(heads[n]).addScaledVector(right, -0.55 * off + 0.2 * j(2)).addScaledVector(up, 0.45 * off + 0.2 * j(3)).addScaledVector(fwd, -off);
+  }
+  // candle pool: held a little above and in front of the flame, so it wraps her chin and his glass without burning the icing
+  if (candle.intensity > 0) { const fl = 1 + 0.05 * Math.sin(S.t * 20.7) + 0.035 * Math.sin(S.t * 31.3 + 1.7);
+    candle.intensity *= 0.82 * fl; candle.distance = 4.4; candle.color.set('#ff9a3a');
+    candle.position.addScaledVector(fwd, -0.22); candle.position.x += 0.05 * j(2); candle.position.z += 0.05 * j(3); candle.position.y += 0.24; }
+  // fairy-light pools: four lamps spread along whatever bulbs are lit
+  if (!light.bulbs) { light.bulbs = []; scene.traverse((o) => { const p = o.geometry?.parameters; if (o.isMesh && p && (p.radius === 0.027 || p.radius === 0.07) && o.material.isMeshBasicMaterial) light.bulbs.push(o); }); }
+  const lit = light.bulbs.filter((b) => { for (let o = b; o; o = o.parent) if (!o.visible) return false; return true; }).map((b) => b.getWorldPosition(new T.Vector3())).sort((p, q) => p.x - q.x);
+  pools.forEach((l, k) => { l.intensity = lit.length ? 0.38 : 0; if (lit.length) l.position.copy(lit[Math.floor((k + 0.5) / pools.length * lit.length)]).addScaledVector(fwd, -0.12); });
+  // eyes carry the picture
+  for (const n of ['lead', 'suit', 'kid']) got[n]?.group.traverse((o) => { const u = o.material?.userData?.uni; if (u?.uBright && o.material.userData.lastB !== u.uBright.value) { u.uBright.value *= 1.02; o.material.userData.lastB = u.uBright.value; } });
+  return heads;
+}
+
+// thin lens: move the eye on a disc, keep the focus plane still; plus a sub-pixel shift
+function lens(S, heads, i, N) {
+  const mm = S.cam.mm, p = heads.lead && inView(heads.lead) ? heads.lead : heads.kid && inView(heads.kid) ? heads.kid : null;
+  camera.getWorldDirection(fwd);
+  const focus = Math.max(0.5, p ? A.copy(p).sub(camera.position).dot(fwd) : A.set(...S.cam.look).sub(camera.position).length());
+  const rad = mm <= 26 ? 0.004 : 0.042 * Math.min(1.4, mm / 39);
+  const rr = rad * Math.sqrt((i + 0.5) / N), a = i * 2.399963;
+  const ox = rr * Math.cos(a), oy = rr * Math.sin(a);
+  camera.position.addScaledVector(B.setFromMatrixColumn(camera.matrixWorld, 0), ox).addScaledVector(B.setFromMatrixColumn(camera.matrixWorld, 1), oy);
+  camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+  const e = camera.projectionMatrix.elements;
+  e[8] += -e[0] * ox / focus + 2 * (halton(i + 1, 2) - 0.5) / W; e[9] += -e[5] * oy / focus + 2 * (halton(i + 1, 3) - 0.5) / H;
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+}
+
+// ------------------------------------------------------------------ buffers and finishing
+const rt = (w, h, o = {}) => new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: false, ...o });
+const sample = rt(W, H, { depthBuffer: true }), accum = rt(W, H, { type: T.FloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter }), clean = rt(W, H);
+const holeRT = [];
+const mips = []; for (let i = 0, w = W, h = H; i < 7; i++) { w >>= 1; h >>= 1; mips.push({ d: rt(w, h), u: rt(w, h) }); }
+const flatCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new T.Mesh(new T.PlaneGeometry(2, 2)), qs = new T.Scene(); quad.frustumCulled = false; qs.add(quad);
+const VS = 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const mat = (fs, uniforms, x = {}) => new T.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms, depthTest: false, depthWrite: false, ...x });
+const run = (m, target) => { quad.material = m; renderer.setRenderTarget(target); renderer.render(qs, flatCam); };
+
+const back = mat(`precision highp float; varying vec2 v; uniform sampler2D tex; uniform float k, ring, thetaC, tau, soft_; uniform vec4 wash; uniform vec3 face[3], cf, cr, cu, cd; uniform vec2 th, centre;
+  const vec2 PX = vec2(1.0/1080.0, 1.0/1920.0); const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+  float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)))*43758.5453); }
+  float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+  vec3 at(vec2 u){ vec3 c = texture2D(tex, u).rgb; if (any(isnan(c))) c = vec3(0.0); c = max(c, 0.0); return c*min(1.0, 5.0/max(max(c.r, max(c.g, c.b)), 1e-4)); }
+  void main(){
+    float fm = 0.0;
+    for (int i=0;i<3;i++) if (face[i].z > 0.0) { vec2 d = (v - face[i].xy)*vec2(1.0, 1.7778); fm = max(fm, 1.0 - smoothstep(0.5, 1.7, length(d)/face[i].z)); }
+    vec3 sharp = at(v); float br = soft_*(1.0 + 3.0*fm);
+    vec3 c = sharp*2.0;
+    for (int i=0;i<12;i++) { float a = float(i)*2.39996; float r = br*sqrt((float(i)+0.5)/12.0)*1.6; c += at(v + vec2(cos(a), sin(a))*r*PX); }
+    c /= 14.0;
+    c *= k*(1.0 - 0.5*fm);
+    float ls = dot(sharp, LUMA);
+    if (ring > 0.0) {
+      vec2 ndc = v*2.0 - 1.0 - centre; vec3 d = normalize(cf + cr*ndc.x*th.x + cu*ndc.y*th.y);
+      float x = acos(clamp(dot(d, cd), -1.0, 1.0))/thetaC;
+      if (x > 0.7 && x < 1.3 && dot(cd, cf) > 0.2) {
+        vec2 sc = vec2(dot(cd, cr)/th.x, dot(cd, cu)/th.y)/dot(cd, cf) + centre; vec2 scUV = sc*0.5 + 0.5;
+        float open_ = 1.0 - smoothstep(0.015, 0.10, dot(at(mix(v, scUV, 0.09)), LUMA));       // hidden where the near disk crosses in front
+        float phi = atan(dot(d - cd, cu), dot(d - cd, cr));
+        float w = max(2.4*th.y/1920.0/thetaC, 0.0028);
+        float line_ = exp(-pow((x - 1.012)/w, 2.0)) + 0.35*exp(-pow((x - 1.045)/(w*0.7), 2.0));
+        float side = 0.72 + 0.28*cos(phi - 2.6);
+        vec2 q = vec2(cos(phi + tau*0.12), sin(phi + tau*0.12));
+        float st = smoothstep(0.58, 0.92, n(q*7.0 + x*vec2(130.0, 90.0)))*smoothstep(1.015, 1.035, x)*exp(-max(x - 1.035, 0.0)/0.055);
+        c += (vec3(1.5, 1.08, 0.58)*line_*side + vec3(0.75, 0.46, 0.18)*st)*open_*ring;
+      }
+      if (x < 0.99 && ls < 0.02) c = vec3(0.0);
+    }
+    c = mix(c, pow(wash.rgb, vec3(2.2)), wash.a*(1.0 - 0.35*v.y)); gl_FragColor = vec4(c, 1.0); }`,
+  { tex: { value: null }, k: { value: 0.66 }, ring: { value: 0 }, thetaC: { value: 0.1 }, tau: { value: 0 }, soft_: { value: 0.5 }, wash: { value: new T.Vector4() }, face: { value: [0, 1, 2].map(() => new T.Vector3()) },
+    cf: { value: new T.Vector3() }, cr: { value: new T.Vector3() }, cu: { value: new T.Vector3() }, cd: { value: new T.Vector3() }, th: { value: new T.Vector2() }, centre: { value: new T.Vector2() } });
+function ringFrom(cam, p, S, t) {        // the same pinhole as the ray pass, hole centre at the origin
+  const u = back.uniforms, pos = new T.Vector3(...cam.pos), f = new T.Vector3(...cam.target).sub(pos).normalize(), dist = pos.length();
+  const r0 = new T.Vector3().crossVectors(f, new T.Vector3(0, 1, 0)).normalize(), u0 = new T.Vector3().crossVectors(r0, f), roll = cam.roll ?? 0, tv = Math.tan((cam.vfov ?? 0.768) / 2);
+  u.cf.value.copy(f); u.cr.value.copy(r0).multiplyScalar(Math.cos(roll)).addScaledVector(u0, Math.sin(roll)); u.cu.value.copy(u0).multiplyScalar(Math.cos(roll)).addScaledVector(r0, -Math.sin(roll));
+  u.cd.value.copy(pos).negate().normalize(); u.th.value.set(tv * W / H, tv); u.centre.value.set(...(cam.centre ?? [0, 0]));
+  u.thetaC.value = Math.asin(Math.min(0.999, 2.598 / dist * Math.sqrt(Math.max(0, 1 - 1 / dist)))); u.tau.value = t;
+  u.ring.value = S.hole && !(p.gap?.open > 0 || p.gap?.at !== undefined) && (p.disk ?? 1) > 0 ? 1 : 0;
+}
+const add = mat(`varying vec2 v; uniform sampler2D tex; uniform float w;
+  void main(){ vec3 c = texture2D(tex, v).rgb; if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0); c = max(c, 0.0); c *= min(1.0, 7.0/max(max(c.r, max(c.g, c.b)), 1e-4)); gl_FragColor = vec4(c*w, w); }`,
+  { tex: { value: null }, w: { value: 1 } }, { blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, transparent: true });
+const copy = mat('varying vec2 v; uniform sampler2D tex; void main(){ gl_FragColor = vec4(clamp(texture2D(tex, v).rgb, 0.0, 30.0), 1.0); }', { tex: { value: null } });
+const bright = mat(`varying vec2 v; uniform sampler2D tex; uniform vec2 px;
+  void main(){ vec3 s = vec3(0.0); for (int i=0;i<4;i++){ vec2 o = vec2(float(i/2), float(i - 2*(i/2))) - 0.5;
+      vec3 c = texture2D(tex, v + o*px).rgb; float l = max(c.r, max(c.g, c.b)); float k = clamp(l - 0.55, 0.0, 1.0); k = k*k/(k+0.6) + max(l - 1.55, 0.0); s += c*k/max(l, 1e-3); }
+    gl_FragColor = vec4(min(s*0.25, vec3(5.0)), 1.0); }`, { tex: { value: null }, px: { value: new T.Vector2(1 / W, 1 / H) } });
+const down = mat(`varying vec2 v; uniform sampler2D tex; uniform vec2 px;
+  void main(){ vec3 s = texture2D(tex, v).rgb*4.0 + texture2D(tex, v+px*vec2(-1,-1)).rgb + texture2D(tex, v+px*vec2(1,-1)).rgb + texture2D(tex, v+px*vec2(-1,1)).rgb + texture2D(tex, v+px*vec2(1,1)).rgb;
+    gl_FragColor = vec4(s/8.0, 1.0); }`, { tex: { value: null }, px: { value: new T.Vector2() } });
+const upm = mat(`varying vec2 v; uniform sampler2D tex, low; uniform vec2 px;
+  void main(){ vec3 s = vec3(0.0); for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) s += texture2D(low, v+px*vec2(x,y)).rgb * ((x==0?2.0:1.0)*(y==0?2.0:1.0));
+    gl_FragColor = vec4(mix(texture2D(tex, v).rgb, s/16.0, 0.6), 1.0); }`, { tex: { value: null }, low: { value: null }, px: { value: new T.Vector2() } });
+const finish = mat(`precision highp float; varying vec2 v; uniform sampler2D tex, bloom; uniform float frame;
+  float soft(float x){ const float a = 0.52; return x < a ? x : a + (1.0-a)*(1.0-exp(-(x-a)/(1.0-a))); }
+  float hash(vec2 p){ vec3 q = fract(vec3(p.xyx)*0.1031); q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+  const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+  void main(){
+    vec3 c = texture2D(tex, v).rgb; c += texture2D(bloom, v).rgb*0.34*mix(0.3, 1.0, smoothstep(0.001, 0.02, max(c.r, max(c.g, c.b))));
+    c *= 1.04;
+    float pk = max(c.r, max(c.g, c.b));                 // filmic shoulder: part hue-keeping, part per channel
+    c = mix(c*(soft(pk)/max(pk, 1e-5)), vec3(soft(c.r), soft(c.g), soft(c.b)), 0.5);
+    float l = dot(c, LUMA);
+    c = max(mix(vec3(l), c, 1.07), 0.0);
+    c += vec3(0.0000, 0.0009, 0.0034) * (1.0 - smoothstep(0.0, 0.2, l)) * smoothstep(0.0, 0.004, l);   // cold shadows, the void stays black
+    c *= mix(vec3(1.0), vec3(1.035, 1.0, 0.955), smoothstep(0.15, 0.7, l));
+    vec2 q = (v - vec2(0.5, 0.52))*vec2(1.1, 0.95);
+    c *= 1.0 - 0.36*smoothstep(0.30, 0.74, length(q));
+    c *= 1.0 - 0.38*smoothstep(0.30, 0.02, v.y);                          // the foreground foot of the frame steps back
+    c = clamp(c, 0.0, 1.0);
+    vec3 s = mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c));
+    s = mix(s, s*s*(3.0 - 2.0*s), 0.24);                 // contrast: deep, rich blacks
+    vec2 n = gl_FragCoord.xy + vec2(mod(frame*37.0, 911.0), mod(frame*53.0, 877.0));
+    float g = hash(floor(n*0.75)) + hash(floor(n*0.75) + 19.19) - 1.0;                   // very fine grain
+    s += g * 0.011 * smoothstep(0.0, 0.004, l) * (0.35 + 1.3*sqrt(max(l, 0.0))*(1.0 - l));
+    s += (hash(n + 71.7) + hash(n + 13.1) - 1.0)/255.0;                                  // dither
+    gl_FragColor = vec4(s, 1.0); }`,
+  { tex: { value: null }, bloom: { value: null }, frame: { value: 0 } });
+
+// ------------------------------------------------------------------ one frame
+const out = document.createElement('canvas'); out.width = W; out.height = H; document.body.appendChild(out); const g2 = out.getContext('2d');
+function captions(t) {
+  const U = W / 540;
+  for (const c of data.CAPTIONS) {
+    if (t < c.t0 - 1e-6 || t >= c.t1) continue;
+    g2.font = `900 ${40 * U}px "Arial Black", Arial`; g2.textAlign = 'center'; g2.textBaseline = 'middle';
+    const max = W * 0.6, lines = [''];
+    for (const w of c.text.split(' ')) { const l = lines[lines.length - 1], n = l ? l + ' ' + w : w; if (l && g2.measureText(n).width > max) lines.push(w); else lines[lines.length - 1] = n; }
+    lines.forEach((l, i) => { const y = c.y * H + (i - (lines.length - 1) / 2) * 46 * U; g2.lineJoin = 'round'; g2.strokeStyle = '#05050a'; g2.lineWidth = 9 * U; g2.strokeText(l, W / 2, y, max); g2.fillStyle = '#fff'; g2.fillText(l, W / 2, y, max); });
+  }
+}
+const gl = renderer.getContext(), px1 = new Uint16Array(4);
+const sync = () => { renderer.readRenderTargetPixels(sample, 0, 0, 1, 1, px1); };
+window.__frame = (t, { samples = 16, holes = 2, quality = 0.95, type = 'image/jpeg', cap = false } = {}) => {
+  const N = samples, K = holes, ms = { apply: 0, hole: 0, geo: 0, scene: 0 };
+  let a = performance.now();
+  const lap = (k) => { const b = performance.now(); ms[k] += b - a; a = b; };
+  // the ray-traced hole and sky: K layers across the shutter
+  const washes = [], cams = [];
+  for (let k = 0; k < K; k++) {
+    const ts = t + SHUTTER * (k + 0.5) / K, S = setState(ts);
+    stage.render(fake); lap('apply');
+    holeRT[k] ??= rt(W, H, { depthBuffer: true });
+    const p = { ...pose, fast: false };
+    rayHole.set(p);
+    rayHole.render(holeRT[k], shot, { jitter: [halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5], seed: (k + 0.5) / K });
+    washes[k] = S.wash ?? [0, 0, 0, 0]; cams[k] = [shot, p, S, ts];
+    renderer.setRenderTarget(holeRT[k]); renderer.readRenderTargetPixels(holeRT[k], 0, 0, 1, 1, px1); lap('hole');
+  }
+  renderer.setRenderTarget(accum); renderer.setClearColor(0x000000, 0); renderer.clear();
+  for (let i = 0; i < N; i++) {
+    const S = setState(t + SHUTTER * (i + 0.5) / N);
+    scene.updateMatrixWorld(true);
+    dress(); lining(); extras(S);
+    const heads = light(S, i, N);
+    if (heads.lead && flameProp) { A.setFromMatrixPosition(flameProp.group.matrixWorld).project(camera); V.copy(heads.lead).project(camera); fx.warm.value.set((A.x - V.x) * 0.5625, A.y - V.y).normalize(); }
+    lens(S, heads, i, N);
+    got.hole.group.parent.visible = false;                       // the ray pass draws the hole, not the stand-in
+    ['lead', 'suit', 'kid'].forEach((n, q) => { const u = back.uniforms.face.value[q], h = heads[n]; u.set(0, 0, 0); if (!h) return;
+      const r = V.copy(h).addScaledVector(right, got[n].group.getWorldScale(A).x * (n === 'suit' ? 0.3 : 0.6)).project(camera).x, p = V.copy(h).project(camera);
+      if (p.z < 1) u.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, Math.min(0.3, Math.abs(r - p.x) * 0.5)); });
+    lap('apply');
+    const k = i % K;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(sample); renderer.clear();
+    ringFrom(...cams[k]); back.uniforms.soft_.value = S.cam.mm > 30 ? 1.3 : 0.25; back.uniforms.tex.value = holeRT[k].texture; back.uniforms.wash.value.set(...washes[k]); run(back, sample);
+    renderer.clearDepth();
+    const bg = scene.background; scene.background = null;
+    lap('geo'); renderer.setRenderTarget(sample); renderer.render(scene, camera); if (window.__probe) { sync(); lap('scene'); }
+    scene.background = bg;
+    add.uniforms.tex.value = sample.texture; add.uniforms.w.value = 1 / N; run(add, accum);
+    renderer.autoClear = true;
+    if (i % 4 === 3) sync();
+    lap('geo');
+  }
+  copy.uniforms.tex.value = accum.texture; run(copy, clean);
+  bright.uniforms.tex.value = clean.texture; run(bright, mips[0].d);
+  for (let i = 1; i < mips.length; i++) { down.uniforms.tex.value = mips[i - 1].d.texture; down.uniforms.px.value.set(1 / mips[i - 1].d.width, 1 / mips[i - 1].d.height); run(down, mips[i].d); }
+  let low = mips[mips.length - 1].d;
+  for (let i = mips.length - 2; i >= 0; i--) { upm.uniforms.tex.value = mips[i].d.texture; upm.uniforms.low.value = low.texture; upm.uniforms.px.value.set(1 / low.width, 1 / low.height); run(upm, mips[i].u); low = mips[i].u; }
+  finish.uniforms.tex.value = clean.texture; finish.uniforms.bloom.value = low.texture; finish.uniforms.frame.value = Math.round(t * 60);
+  run(finish, null);
+  g2.drawImage(renderer.domElement, 0, 0); if (cap) captions(t);
+  const b64 = out.toDataURL(type, quality).split(',')[1];
+  lap('geo');
+  return { b64, ms };
+};
+window.__duration = data.DURATION; window.__errors = errors.join('; ');
+window.__ready = true;
+</script></body></html>

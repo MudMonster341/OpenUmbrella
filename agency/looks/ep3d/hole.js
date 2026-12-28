@@ -11,6 +11,9 @@
      t, spin, tilt, cock {dir, amount}, dip, dipDir (azimuth from +Z), droop, lift, crown 0..1, hop 0..1, glow (1),
      gap {open 0..1, centre:[screen ndcx,ndcy], size}   the suit-shaped hole in the near sheet; 0.60 x size of the frame wide, 0.51 x size of it high (suit as cast.js builds it)
      whip 0..1  the flick: a sharp bright wave running once round; joy 0..1  delight: a warm swell of light from inside
+     Events, pure functions of t (seconds): flick: at, or {at, dir}  (0.66 s)   delight: at (2 s)   sulk: at, or {at, dur} (dur 2.4)
+     gap: {at, centre, size} opens from a slit in 0.8 s (or open 0..1, linear)   crown: {at} bursts from nothing in 0.38 s
+     Depth blur of the near things needs sub-samples with jitter and a different seed each.
      crown 0..1  eight streams of light and things drawn up off the near sheet (the disk is not folded)
      exact 1 -> small steps near the sheet, as a reference for the cheaper march
      still 0..1 with stillAt (clock of the freeze), toys (1), pal (0 gold, 1 rose mood), void {dir (world), ang radians}
@@ -27,7 +30,7 @@ uniform vec3 camPos, camR, camU, camF;
 uniform float tau, pixAng, seed;
 uniform float uDisk, uSky, uStars, uNebula, uDoppler, uProbe, uPal, uToys, voidAng, lodBase;
 uniform vec3 voidDir;
-uniform float uWhip, uJoy, uClose, uExact, uBeam, uFall, uGain, uGlow, uSpin, uDip, uDipPhi, uDroop, uLift,  uHop, uFast, gapOpen, gapSize, camDist;
+uniform float uSulk, uGapT, uWhip, uJoy, uClose, uExact, uBeam, uFall, uGain, uGlow, uSpin, uDip, uDipPhi, uDroop, uLift,  uHop, uFast, gapOpen, gapSize, camDist;
 uniform vec2 gapC; uniform mat3 skyM; uniform vec3 nearDir;
 out vec4 outColor;
 
@@ -84,7 +87,7 @@ float hgt(float r, float phi){
   float d = max(r - 3.2, 0.0), e = max(r - 4.0, 0.0);
   float h = -tan(uDip)*d*smoothstep(0.1, 1.0, cos(phi - uDipPhi)) + (tan(uLift)*0.6 - tan(uDroop))*e;
   if (uHop > 0.0 && uHop < 1.0) { float a = wrapA(phi - 6.2831853*uHop - uDipPhi); h += 0.5*exp(-a*a*7.0)*sin(3.14159*uHop)*smoothstep(3.5, 6.0, r); }
-  if (uWhip > 0.0 && uWhip < 1.0) { float a = wrapA(phi - uDipPhi - 6.2831853*uWhip - 0.22*(r - 6.0)); h += 1.5*exp(-a*a*(a > 0.0 ? 60.0 : 7.0))*sin(a*7.0 + 1.3)*sin(3.14159*uWhip)*smoothstep(3.2, 6.0, r); }
+  if (uWhip > 0.0 && uWhip < 1.0) { float a = wrapA(phi - uDipPhi - 6.2831853*uWhip - 0.22*(r - 6.0)); h += 0.7*exp(-a*a*(a > 0.0 ? 60.0 : 7.0))*sin(a*7.0 + 1.3)*sin(3.14159*uWhip)*smoothstep(3.2, 6.0, r); }
   return h;
 }
 
@@ -107,7 +110,7 @@ float glints(float r, float phi, float fp){
 }
 
 float gapD = 9.0, gapSide = 1.0;
-float suit(vec2 p);
+float opening(vec2 q);
 
 // the sheet, shaded where a ray crosses it
 void disk(vec3 p, vec3 dir, float travel, inout vec3 col, inout float trans, inout float depth, float fdot){
@@ -155,7 +158,7 @@ void disk(vec3 p, vec3 dir, float travel, inout vec3 col, inout float trans, ino
   if (uHop > 0.0 && uHop < 1.0) { float a = wrapA(phi - 6.2831853*uHop - uDipPhi); wave = exp(-a*a*7.0)*sin(3.14159*uHop); }
   vec3 S = gas(temp*mix(1.0, g, 0.85)*(0.86 + 0.30*fil)) * bright * boost * near * (0.04 + 2.3*fil*fil*fil + 0.20*fil + 2.2*knot) * (0.30 + 0.70*lane) * (0.65 + 0.7*arm) * cut;
   S *= (1.0 + 1.6*wave);
-  if (uWhip > 0.0 && uWhip < 1.0) { float a = wrapA(phi - uDipPhi - 6.2831853*uWhip - 0.22*(r - 6.0)); float hd = exp(-a*a*(a > 0.0 ? 90.0 : 3.0))*sin(3.14159*uWhip); S *= 1.0 + 4.0*hd; S += hd*gas(0.80)*(0.25 + 2.2*thread*thread)*smoothstep(3.0, 4.5, r)*1.4; }
+  if (uWhip > 0.0 && uWhip < 1.0) { float a = wrapA(phi - uDipPhi - 6.2831853*uWhip - 0.22*(r - 6.0)); float hd = exp(-a*a*(a > 0.0 ? 60.0 : 2.2))*smoothstep(0.0, 0.12, uWhip)*smoothstep(1.0, 0.85, uWhip); S *= 1.0 + 6.0*hd; S += hd*gas(0.84)*(0.5 + 2.6*thread*thread)*smoothstep(3.0, 4.5, r)*2.2; }
   if (uJoy > 0.0) { float in_ = exp(-max(r - 3.0, 0.0)/2.6); S = S*(1.0 + uJoy*1.6*in_) + uJoy*gas(0.62 + 0.3*in_)*(0.10 + 0.55*in_)*(0.35 + fil); }
   float nearK = uClose*smoothstep(6.0, 7.2, r)*(1.0 - smoothstep(10.2, 11.8, r));
   if (nearK > 0.001) {                                     // near to: fine burning rows along the orbit, and embers in the dark between
@@ -167,6 +170,7 @@ void disk(vec3 p, vec3 dir, float travel, inout vec3 col, inout float trans, ino
   }
   S += rim*gas(min(temp + 0.25, 0.86))*(0.06 + 2.2*thread*thread*fil)*1.1;     // lit from behind, along its own threads
   if (uToys > 0.001) S += uToys * glints(r, phi, fp) * gas(min(temp + 0.16, 0.80 + 0.22*smoothstep(4.5, 3.2, r))) * bright*boost*near * 2.6 * (1.0 - smoothstep(9.0, 13.0, r));
+  S = mix(S, dot(S, vec3(0.3,0.55,0.15))*vec3(0.95, 0.15, 0.11), uSulk*0.85);
   float peak = max(S.r, max(S.g, S.b));
   S *= uGlow / (1.0 + 0.22*max(peak - 1.6, 0.0));           // the hottest gas keeps its threads
   float k = (dens + rim*0.25)*8.5/(0.55 + 0.05*r) * (0.9 + 0.1*x) * (1.0 - 0.65*smoothstep(8.0, 13.0, re));
@@ -186,14 +190,22 @@ float tri(vec2 p, vec2 a, vec2 b, vec2 c){
   vec2 d = min(min(vec2(dot(q0,q0), s*(v0.x*e0.y-v0.y*e0.x)), vec2(dot(q1,q1), s*(v1.x*e1.y-v1.y*e1.x))), vec2(dot(q2,q2), s*(v2.x*e2.y-v2.y*e2.x)));
   return -sqrt(d.x)*sign(d.y);
 }
+float smin(float a, float b){ float h = clamp(0.5 + 0.5*(b - a)/0.045, 0.0, 1.0); return mix(b, a, h) - 0.045*h*(1.0 - h); }
 float suit(vec2 p){
   float d = ell(p, vec2(0.0,0.07), vec2(0.265,0.205));
-  d = min(d, tri(p, vec2(-0.135,0.235), vec2(0.105,0.25), vec2(0.052,0.485)) - 0.008);
-  d = min(d, length(p - vec2(0.054,0.492)) - 0.038);
-  d = min(d, min(tri(p, vec2(-0.115,-0.10), vec2(0.115,-0.10), vec2(0.185,-0.39)), tri(p, vec2(-0.115,-0.10), vec2(0.185,-0.39), vec2(-0.185,-0.39))) - 0.022);
-  d = min(d, min(cap(p, vec2(-0.14,-0.17), vec2(-0.27,-0.27), 0.040), cap(p, vec2(0.14,-0.17), vec2(0.27,-0.27), 0.040)));
-  d = min(d, min(length(p - vec2(-0.297,-0.297)) - 0.070, length(p - vec2(0.297,-0.297)) - 0.070));
-  return min(d, min(cap(p, vec2(-0.095,-0.41), vec2(-0.105,-0.445), 0.062), cap(p, vec2(0.095,-0.41), vec2(0.105,-0.445), 0.062)));
+  d = smin(d, tri(p, vec2(-0.135,0.235), vec2(0.105,0.25), vec2(0.052,0.485)) - 0.008);
+  d = smin(d, length(p - vec2(0.054,0.492)) - 0.038);
+  d = smin(d, min(tri(p, vec2(-0.115,-0.10), vec2(0.115,-0.10), vec2(0.185,-0.39)), tri(p, vec2(-0.115,-0.10), vec2(0.185,-0.39), vec2(-0.185,-0.39))) - 0.022);
+  d = smin(d, min(cap(p, vec2(-0.14,-0.17), vec2(-0.27,-0.27), 0.040), cap(p, vec2(0.14,-0.17), vec2(0.27,-0.27), 0.040)));
+  d = smin(d, min(length(p - vec2(-0.297,-0.297)) - 0.070, length(p - vec2(0.297,-0.297)) - 0.070));
+  return smin(d, min(cap(p, vec2(-0.095,-0.41), vec2(-0.105,-0.445), 0.062), cap(p, vec2(0.095,-0.41), vec2(0.105,-0.445), 0.062)));
+}
+/* it opens from a slit: the sides are pushed apart, the hat rises last */
+float opening(vec2 q){
+  float t = uGapT, wb = mix(0.03, 1.0, smoothstep(0.08, 0.80, t)), wh = mix(0.03, 1.0, smoothstep(0.62, 1.0, t));
+  float w = mix(wb, wh, smoothstep(0.17, 0.30, q.y)), tall = mix(0.55, 1.0, smoothstep(0.0, 0.35, t));
+  float d = suit(vec2(q.x/w, q.y/tall))*min(1.0, w*1.5 + 0.1);
+  return max(d, q.y - mix(0.21, 0.60, smoothstep(0.55, 1.0, t)));
 }
 
 vec3 starTint(float h){
@@ -265,8 +277,8 @@ void main(){
   float s = dot(p, v), r = length(p);
   vec3 perp = p - v*s; float b = length(perp);
   bool captured = false, escaped = false, nearHit = false;
-  vec2 gq = vec2((ndc.x + centre.x - gapC.x)*0.5625, ndc.y + centre.y - gapC.y)/(gapSize*(0.3 + 0.7*max(gapOpen, 0.001)));
-  if (gapOpen > 0.001) { gapD = suit(gq); gapSide = clamp(gq.y*4.0, -1.0, 1.0); }
+  vec2 gq = vec2((ndc.x + centre.x - gapC.x)*0.5625, ndc.y + centre.y - gapC.y)/gapSize;
+  if (gapOpen > 0.001) { gapD = opening(gq) + (nz(vec3(gq.x*1.9, gq.y*1.9, tau*0.015)).g - 0.5)*0.022; gapSide = clamp(gq.y*4.0, -1.0, 1.0); }
   float depth = 1e4, fdot = dot(v, camF), b0 = b;
   if (b >= RB) {                                  // never comes close: weak-field bending only
     v = normalize(v - perp/b * (1.0/b)*(1.0 - s/r));
@@ -342,10 +354,10 @@ void main(){
     col += trans*ring*gas(0.74 + 0.2*side)*uGlow*(0.06 + 1.0*side*side + 0.9*smoothstep(0.45, 0.75, vary));
   }
   if (gapOpen > 0.001 && nearHit) {                         // the opening itself: dark, a few faint stars, no drawn line
-    float px = 2.0/(fullRes.y*gapSize), inside = (1.0 - smoothstep(-px, px, gapD)) * min(1.0, gapOpen*1.5);
+    float inside = (1.0 - smoothstep(-0.022, 0.014, gapD)) * smoothstep(0.0, 0.07, uGapT);
     vec3 dark = vec3(0.0009, 0.0006, 0.0008) + vec3(0.10, 0.12, 0.18)*step(0.9965, hash13(vec3(floor(frag/fullRes.y*240.0), 3.0)))*smoothstep(0.5, 0.0, length(fract(frag/fullRes.y*240.0) - 0.5));
     col = mix(col, dark, inside);
-    col += gas(0.70)*exp(-max(gapD, 0.0)/0.02)*(1.0 - inside)*gapOpen*uGlow*0.16*(0.4 + 1.2*nz(vec3(gq.x*0.7, gq.y*9.0, tau*0.02)).r);
+    col += gas(0.70)*exp(-max(gapD, 0.0)/0.028)*(1.0 - inside)*gapOpen*uGlow*0.20*(0.4 + 1.2*nz(vec3(gq.x*0.7, gq.y*9.0, tau*0.02)).r);
     if (inside > 0.5) depth = 1e4;
   }
   outColor = vec4(col, depth);
@@ -354,6 +366,32 @@ void main(){
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const smooth = (a, b, x) => { const u = clamp((x - a) / (b - a)); return u * u * (3 - 2 * u); };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+/* the events, all pure functions of the film's clock */
+const RAD = Math.PI / 180;
+const at = (e) => (typeof e === 'number' ? { at: e } : e);
+export function moodsAt(p) {
+  const t = p.t ?? 0, m = { glow: 1, droop: 0, roll: 0, joy: 0, whip: 0, sulk: 0, extra: 0 };
+  if (p.flick !== undefined) {                       // the ring jerks over 12 degrees, one bright wave round in 0.5 s, and back
+    const e = at(p.flick), x = t - e.at;
+    m.roll += (e.dir ?? 1) * 12 * RAD * smooth(0, 0.12, x) * (1 - smooth(0.40, 0.66, x));
+    if (x > 0 && x < 0.5) m.whip = x / 0.5;
+  }
+  if (p.delight !== undefined) {                     // two warm pulses a second apart, and it spins faster (2 s)
+    const x = t - at(p.delight).at;
+    for (const c of [0.5, 1.5]) {
+      const u = clamp(x - c, -0.5, 0.5), P = Math.cos(Math.PI * u) ** 2;
+      m.joy += 1.2 * P; m.glow *= 1 + 0.35 * P; m.roll += 3 * RAD * P; m.extra += 3.0 * ((u + 0.5) / 2 + Math.sin(2 * Math.PI * u) / (4 * Math.PI));
+    }
+  }
+  if (p.sulk !== undefined) {                        // slows, dims, sags; dur seconds in all
+    const e = at(p.sulk), x = t - e.at, dur = e.dur ?? 2.4, env = (y) => smooth(0, 0.55, y) * (1 - smooth(dur - 0.55, dur, y)), s = env(x);
+    m.sulk = s; m.glow *= 1 - 0.55 * s; m.droop = 0.34 * s; m.roll -= 7 * RAD * s;
+    const end = clamp(x, 0, dur); for (let i = 0; i < 32; i++) m.extra -= 0.85 * env((i + 0.5) / 32 * end) * end / 32;
+  }
+  return m;
+}
+export const gapAt = (p) => (p.gap?.at !== undefined ? clamp(((p.t ?? 0) - p.gap.at) / 0.8) : clamp(p.gap?.open ?? 0));
+const BURST_AT = [[-0.70, 0.20], [-0.36, 0.38], [-0.70, 0.55], [-0.30, 0.70], [0.01, 0.52], [0.34, 0.27], [0.70, 0.40], [0.36, 0.62], [0.69, 0.75], [0.02, 0.85]];   // screen ndc of the ten
 export const BED_AT = [0, 0, 8.6];                      // where, on the near sheet, the close bed of things lies
 
 const TOY_VS = `attribute float lit, mat, ao, thread; attribute vec3 tint, hull; varying vec3 vN, vH, vP, vCore, vTint, vUp, vO; varying float vR, vLit, vThread, vMat, vAo;
@@ -426,8 +464,9 @@ const TOY_FS = `uniform float glow, pal; varying vec3 vN, vH, vP, vCore, vTint, 
     float face = max(dot(n, L), 0.0), rim = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 2.5);
     vec3 hot = mix(mix(vec3(0.55,0.055,0.012), vec3(1.0,0.42,0.06), smoothstep(0.2,0.55,heat)), vec3(1.0,0.82,0.52), smoothstep(0.55,0.95,heat));
     if (pal > 0.5) hot = mix(vec3(0.45,0.03,0.14), vec3(1.0,0.5,0.55), heat);
+    if (vThread < -1.5) { gl_FragColor = vec4(stuff(n, v, hot)*0.82 + vec3(1.0,0.45,0.07)*rim*0.55*glow, 1.0); return; }   // thrown up by the burst: its own colours
     if (vThread < -0.5) {                          // holding the edge of the opening: full colour, a gold lip from the fire behind
-      vec3 c = stuff(n, v, hot)*1.05 + vec3(1.0,0.62,0.18)*(rim*0.8)*glow; gl_FragColor = vec4(c, 1.0); return; }
+      float under = max(-n.y, 0.0); vec3 c = stuff(n, v, hot)*(0.62 + 0.28*max(n.y, 0.0)) + (vec3(1.0,0.34,0.035)*(1.1*under + 0.9*rim*(0.4 + under)) + vec3(1.0,0.62,0.18)*rim*0.3)*glow; gl_FragColor = vec4(c, 1.0); return; }
     float close_ = smoothstep(3.4, 1.5, -vP.z);
     vec3 c = vec3(0.008,0.003,0.002) + hot * (face*face*1.1 + rim*(0.10 + 1.6*face) + vLit*0.05) * (0.30 + 1.2*heat) * glow;
     vec3 paint = mix(vTint, vec3(0.80,0.66,0.40), vLit);
@@ -443,7 +482,7 @@ export function buildRayHole(T, renderer, opts = {}) {
   const V = (a) => new T.Vector3(...a);
   const u = {};
   for (const [k, v] of Object.entries({ tau: 0, pixAng: 0.001, seed: 0, uDisk: 1, uSky: 1, uStars: 1, uNebula: 1, uDoppler: 1, uProbe: 0, uPal: 0, uToys: 1, uBeam: 1.0, uFall: 2.9, uGain: 6.2,
-    uGlow: 1, uSpin: 0, uExact: 0, uWhip: 0, uJoy: 0, uClose: 0, uDip: 0, uDipPhi: Math.PI / 2, uDroop: 0, uLift: 0, uHop: 0, uFast: 0, gapOpen: 0, gapSize: 0.52, camDist: 25, voidAng: 0 })) u[k] = { value: v };
+    uGlow: 1, uSpin: 0, uExact: 0, uSulk: 0, uGapT: 1, uWhip: 0, uJoy: 0, uClose: 0, uDip: 0, uDipPhi: Math.PI / 2, uDroop: 0, uLift: 0, uHop: 0, uFast: 0, gapOpen: 0, gapSize: 0.52, camDist: 25, voidAng: 0 })) u[k] = { value: v };
   u.noise = { value: noiseTex };
   for (const k of ['fullRes', 'cropOff', 'jitter', 'centre', 'tanHalf', 'gapC']) u[k] = { value: new T.Vector2() };
   for (const k of ['camPos', 'camR', 'camU', 'camF', 'nearDir']) u[k] = { value: new T.Vector3() };
@@ -558,41 +597,55 @@ export function buildRayHole(T, renderer, opts = {}) {
     strands: Array.from({ length: NB }, () => ({ dr: (R() - 0.5) * 1.7, dp: (R() - 0.5) * 0.5, w: 0.016 + Math.pow(R(), 3) * 0.055, seed: R(), dh: 0.62 + R() * 0.5 })) }));
   // v 0 lies along the disk, turning with it; it lifts off as it goes
   const along = (s, b, v, camPhi, grow, out) => {
-    const k = clamp((grow - s.delay) / (1 - s.delay)), h = s.h * k * (b?.dh ?? 1), turn = 2.15 * v + 1.0 * Math.pow(v, 5);
-    const up = h * Math.sin(turn) * Math.pow(v, 0.35), bend = -h * 0.62 * (1 - Math.cos(turn)) * v;    // rising, then curling over with the turning
+    const k = clamp((grow - s.delay * (1 - burst)) / (1 - s.delay * (1 - burst))), h = s.h * k * (b?.dh ?? 1);
+    const turn = burst ? 1.35 * v : 2.15 * v + 1.0 * Math.pow(v, 5);      // the burst shoots straight; at rest it curls over
+    const up = h * (burst ? 1.25 : 1) * Math.sin(turn) * Math.pow(v, 0.35), bend = -h * (burst ? 0.3 : 0.62) * (1 - Math.cos(turn)) * v;
     const ph = camPhi + s.da + (b?.dp ?? 0) * (1 - v) + 0.9 * v + 0.045 * v * Math.sin(v * 8 + (b?.seed ?? 0) * 40 + 2.2 * tNow), r = s.r + (b?.dr ?? 0) * (1 - 0.75 * v) + 1.2 * v * v * k;
-    return out.set(Math.cos(ph) * r + Math.sin(camPhi) * bend, up + 0.02, Math.sin(ph) * r - Math.cos(camPhi) * bend);
+    out.set(Math.cos(ph) * r + Math.sin(camPhi) * bend, up + 0.02, Math.sin(ph) * r - Math.cos(camPhi) * bend);
+    if (burst && lensAt) { const w = Math.pow(v, 3) * k; out.x += lensAt.x * 0.95 * w; out.z += lensAt.z * 0.95 * w; out.y += lensAt.y * 0.5 * w; }   // past the camera
+    return out;
   };
+
+  // the ten that ride the burst: each big enough to be named
+  const leaders = [0, 1, 6, 7, 8, 11, 5, 2, 9, 4].map((type, i) => ({ type, k: i, tint: i % 4, stream: [0, 4, 2, 6, 1, 5, 3, 7, 0, 5][i], v: 0.30 + 0.036 * i, lean: (R() - 0.5) * 1.1, w: (R() - 0.5) * 1.4 }));
+  sets.burst = family(leaders, heroProps);
+  const onTop = new T.ShaderMaterial({ vertexShader: TOY_VS, fragmentShader: TOY_FS, uniforms: toyU, side: T.DoubleSide, transparent: true });   // drawn after the streams, so they do not wash out
+  for (const set of sets.burst) { set.m.material = onTop; set.m.renderOrder = 4; }
   const camera = new T.PerspectiveCamera(); camera.matrixAutoUpdate = false;
 
-  let pose = {}, Q = new T.Quaternion(), tNow = 0;
+  let pose = {}, Q = new T.Quaternion(), tNow = 0, mood = moodsAt({}), burst = 0, burstX = 0, grown = 0, lensAt = null;
   const heightAt = (r, ph) => {
     const P = pose, d = Math.max(r - 3.2, 0), e = Math.max(r - 4, 0), az = P.dipDir ?? 0, dipPhi = Math.atan2(Math.cos(az), Math.sin(az));
-    let h = -Math.tan(P.dip ?? 0) * d * smooth(0.1, 1, Math.cos(ph - dipPhi)) + (Math.tan(P.lift ?? 0) * 0.6 - Math.tan(P.droop ?? 0)) * e;
+    let h = -Math.tan(P.dip ?? 0) * d * smooth(0.1, 1, Math.cos(ph - dipPhi)) + (Math.tan(P.lift ?? 0) * 0.6 - Math.tan((P.droop ?? 0) + mood.droop)) * e;
     if (P.hop > 0 && P.hop < 1) { const a = wrap(ph - 2 * Math.PI * P.hop - dipPhi); h += 0.5 * Math.exp(-a * a * 7) * Math.sin(Math.PI * P.hop) * smooth(3.5, 6, r); }
-    if (P.whip > 0 && P.whip < 1) { const a = wrap(ph - dipPhi - 2 * Math.PI * P.whip - 0.22 * (r - 6)); h += 1.5 * Math.exp(-a * a * (a > 0 ? 60 : 7)) * Math.sin(a * 7 + 1.3) * Math.sin(Math.PI * P.whip) * smooth(3.2, 6, r); }
+    const w_ = P.whip ?? mood.whip; if (w_ > 0 && w_ < 1) { const a = wrap(ph - dipPhi - 2 * Math.PI * w_ - 0.22 * (r - 6)); h += 0.7 * Math.exp(-a * a * (a > 0 ? 60 : 7)) * Math.sin(a * 7 + 1.3) * Math.sin(Math.PI * w_) * smooth(3.2, 6, r); }
     return h;
   };
 
   function set(p = {}) {
     pose = p;
     const still = clamp(p.still ?? 0); tNow = p.stillAt !== undefined ? (p.t ?? 0) + (p.stillAt - (p.t ?? 0)) * still : (p.t ?? 0);
+    mood = moodsAt(p); tNow += mood.extra;
+    burst = typeof p.crown === 'object' ? 1 : 0; burstX = burst ? (p.t ?? 0) - p.crown.at : 0;
+    grown = burst ? (burstX > 0 ? 1 - (1 - Math.min(1, burstX / 0.38)) ** 3 : 0) : clamp(p.crown ?? 0);
     u.tau.value = 40 + tNow * 4.2;
-    u.uGlow.value = p.glow ?? 1; u.uSpin.value = p.spin ?? 0; u.uDip.value = p.dip ?? 0; u.uDroop.value = p.droop ?? 0; u.uLift.value = p.lift ?? 0;
+    u.uGlow.value = (p.glow ?? 1) * mood.glow; u.uSpin.value = (p.spin ?? 0) + 0.22 * mood.extra; u.uDip.value = p.dip ?? 0; u.uDroop.value = (p.droop ?? 0) + mood.droop; u.uLift.value = p.lift ?? 0;
     u.uHop.value = p.hop ?? 0; u.uToys.value = p.toys ?? 1; u.uPal.value = p.pal ?? 0; u.uFast.value = p.fast ? 1 : 0;
-    u.uDisk.value = p.disk ?? 1; u.uSky.value = p.sky ?? 1; u.uDoppler.value = p.doppler ?? 1; u.uProbe.value = p.probe ?? 0; u.uWhip.value = p.whip ?? 0; u.uJoy.value = p.joy ?? 0; u.uExact.value = p.exact ?? 0;
+    u.uDisk.value = p.disk ?? 1; u.uSky.value = p.sky ?? 1; u.uDoppler.value = p.doppler ?? 1; u.uProbe.value = p.probe ?? 0; u.uWhip.value = p.whip ?? mood.whip; u.uJoy.value = p.joy ?? mood.joy; u.uSulk.value = mood.sulk; u.uExact.value = p.exact ?? 0;
     const az = p.dipDir ?? 0; u.uDipPhi.value = Math.atan2(Math.cos(az), Math.sin(az));
-    u.gapOpen.value = smooth(0, 1, p.gap?.open ?? 0); u.gapC.value.set(...(p.gap?.centre ?? [0, -0.3])); u.gapSize.value = p.gap?.size ?? 0.52;
+    u.uGapT.value = gapAt(p); u.gapOpen.value = smooth(0, 0.8, gapAt(p)); u.gapC.value.set(...(p.gap?.centre ?? [0, -0.3])); u.gapSize.value = p.gap?.size ?? 0.52;
     u.voidAng.value = p.void?.ang ?? 0; if (p.void?.dir) u.voidDir.value.set(...p.void.dir).normalize();
     // tilt and cock turn the whole disk; the hole is round, so turning the camera the other way is exact
     Q.setFromAxisAngle(new T.Vector3(1, 0, 0), p.tilt ?? 0);
     if (p.cock?.amount) { const d = p.cock.dir ?? 0; Q.premultiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(Math.cos(d), 0, -Math.sin(d)), p.cock.amount)); }
-    u.skyM.value.setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(Q));
-    toyU.glow.value = p.glow ?? 1; toyU.pal.value = p.pal ?? 0;
+    toyU.glow.value = (p.glow ?? 1) * mood.glow; toyU.pal.value = p.pal ?? 0;
   }
 
   function render(target, cam, sm = {}) {
-    const fullW = sm.fullW ?? target.width, fullH = sm.fullH ?? target.height, jit = sm.jitter ?? [0, 0], inv = Q.clone().invert();
+    const fullW = sm.fullW ?? target.width, fullH = sm.fullH ?? target.height, jit = sm.jitter ?? [0, 0];
+    // a mood's lean is a turn about the line of sight
+    const whole = new T.Quaternion().setFromAxisAngle(V(cam.pos).sub(V(cam.target)).normalize(), mood.roll).multiply(Q), inv = whole.clone().invert();
+    u.skyM.value.setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(whole));
     const pos = V(cam.pos), f = V(cam.target).sub(pos).normalize();
     const r0 = new T.Vector3().crossVectors(f, new T.Vector3(0, 1, 0)).normalize(), u0 = new T.Vector3().crossVectors(r0, f), roll = cam.roll ?? 0;
     const right = r0.clone().multiplyScalar(Math.cos(roll)).addScaledVector(u0, Math.sin(roll)), up = u0.clone().multiplyScalar(Math.cos(roll)).addScaledVector(r0, -Math.sin(roll));
@@ -624,17 +677,25 @@ export function buildRayHole(T, renderer, opts = {}) {
     const e = camera.projectionMatrix.elements, sx = fullW / W, sy = fullH / H, off = sm.crop ?? [0, 0];
     e[0] *= sx; e[5] *= sy;
     e[8] = -c[0] * sx - (sx - 1 - 2 * off[0] / W) + 2 * jit[0] / W; e[9] = -c[1] * sy - (sy - 1 - 2 * off[1] / H) + 2 * jit[1] / H;
+    lensAt = pos;
+    const focus = pos.distanceTo(V(BED_AT).applyQuaternion(inv)), open = smooth(3.0, 1.2, focus);
+    if (open > 0 && (jit[0] || jit[1])) {
+      const sd = sm.seed ?? 0.5, a = sd * 3.883, rad = 0.015 * open * Math.sqrt((sd * 0.7549) % 1), ox = Math.cos(a) * rad, oy = Math.sin(a) * rad;
+      lensAt = pos.clone().addScaledVector(right, ox).addScaledVector(up, oy);
+      e[8] -= e[0] * ox / focus; e[9] -= e[5] * oy / focus;
+    }
+    camera.matrixWorld.setPosition(lensAt); camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 
     const camPhi = Math.atan2(pos.z, pos.x), dist = pos.length(), M = new T.Matrix4(), q = new T.Quaternion(), q2 = new T.Quaternion(), P = new T.Vector3(), S = new T.Vector3(), E = new T.Euler();
     const approach = smooth(23, 13, dist);                             // far off only the few large ones show
-    const crown = pose.crown ?? 0, gapO = pose.gap?.open ?? 0, shown = (pose.toys ?? 1) * (1 - smooth(0, 0.5, gapO));
+    const crown = grown, gapO = gapAt(pose), shown = (pose.toys ?? 1) * (1 - smooth(0, 0.5, gapO));
     const faceUp = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -Math.PI / 2), Yv = new T.Vector3(0, 1, 0), Zv = new T.Vector3(0, 0, 1);
     const put = (set, i, sc, thread = 0, sx = 1) => { M.compose(P, q, S.set(sc * sx, sc / Math.sqrt(sx), sc / Math.sqrt(sx))); set.m.setMatrixAt(i, M); set.thread.array[i] = thread; };
     const done = (set) => { set.m.instanceMatrix.needsUpdate = true; set.thread.needsUpdate = true; };
     for (const set of sets.scattered) {
       set.list.forEach((it, i) => {
-        const ph = it.ph + (pose.spin ?? 0) + Math.sqrt(0.5 / (it.r ** 3)) * (40 + tNow * 4.2);
+        const ph = it.ph + u.uSpin.value + Math.sqrt(0.5 / (it.r ** 3)) * (40 + tNow * 4.2);
         P.set(Math.cos(ph) * it.r, heightAt(it.r, ph) + it.y, Math.sin(ph) * it.r);
         q.setFromAxisAngle(it.axis, it.a + tNow * it.w);
         const inRows = it.r > 6.5 ? smooth(2, 6, P.distanceTo(pos)) : 1;          // near to, the ordered rows take over
@@ -647,14 +708,14 @@ export function buildRayHole(T, renderer, opts = {}) {
     const flow = tNow - 6;                                              // they stream along the orbit, slowly enough to be read
     for (const set of [...sets.rows, ...sets.rowsNear, ...sets.rowsHero]) {
       set.list.forEach((it, i) => {
-        const ph = it.ph + (pose.spin ?? 0) + 0.075 * flow / it.r;
+        const ph = it.ph + u.uSpin.value + 0.075 * flow / it.r;
         P.set(Math.cos(ph) * it.r, heightAt(it.r, ph) + it.y, Math.sin(ph) * it.r);
         const d = P.distanceTo(pos), born = fast ? 0 : smooth(7.5, 4.5, d) * shown, open = smooth(4.2, 1.5, d + (i % 7) * 0.12);
         // face the sky, head towards the core, lying along the orbit
         q.setFromAxisAngle(Yv, Math.PI / 2 - ph).multiply(faceUp); E.set(it.tilt * open, it.yaw * open, (it.roll + it.turn * flow) * open); q.multiply(q2.setFromEuler(E));
         if (it.type === 8) q.multiply(q2.setFromAxisAngle(Zv, Math.sin(tNow * 2.4 + i) * 0.22));                 // a rocking horse still rocks
         if (it.type === 9 || it.type === 7 && it.hero) q.multiply(q2.setFromAxisAngle(Yv, tNow * 1.3 + i));      // a globe and a music box still turn
-        put(set, i, it.s * born * smooth(0.36, 0.70, d) * (0.45 + 0.55 * open), (1 - open) * born * (it.hero ? 0.2 : 0.55), 1 + 3.2 * (1 - open));
+        put(set, i, it.s * born * smooth(0.24, 0.52, d) * (0.45 + 0.55 * open), (1 - open) * born * (it.hero ? 0.2 : 0.55), 1 + 3.2 * (1 - open));
         if (it.type === 1) { q.multiply(q2.setFromAxisAngle(Zv, -tNow * 2.6 - i)); M.compose(P, q, S.setScalar(it.s * born * open)); hands.setMatrixAt(hand++, M); }
       });
       done(set);
@@ -662,39 +723,56 @@ export function buildRayHole(T, renderer, opts = {}) {
     hands.instanceMatrix.needsUpdate = true;
     // the crown's riders
     for (const set of sets.riders) {
-      set.list.forEach((it, i) => {
+      if (!burst) set.list.forEach((it, i) => {
         const st = streams[it.stream], v = it.v * (0.45 + 0.55 * smooth(0, 1, crown));
         along(st, null, v, camPhi, crown, P); P.x += Math.cos(camPhi) * 0.25; P.z += Math.sin(camPhi) * 0.25;
         q.setFromRotationMatrix(camera.matrixWorld).multiply(q2.setFromAxisAngle(Zv, it.a + tNow * it.w));
         put(set, i, it.s * smooth(0.15, 0.6, crown) * (1 - 0.3 * v), 0.16);
       });
+      set.m.visible = !burst; done(set);
+    }
+    for (const set of sets.burst) {
+      set.m.visible = burst > 0 && crown > 0.001;
+      if (set.m.visible) set.list.forEach((it, i) => {
+        // thrown up out of the roots to its own place in the frame, then carried on upwards: none hides another
+        const g_ = smooth(it.v * 0.25 - 0.08, 1, crown), [tx, ty] = BURST_AT[it.k];
+        const sx = tx * (0.45 + 0.55 * g_) - c[0], sy = -0.2 + (ty + 0.2) * g_ + 0.22 * Math.max(0, burstX - 0.38) - c[1];
+        const dir = f.clone().addScaledVector(right, sx * th).addScaledVector(up, sy * tv).normalize();
+        P.copy(pos).addScaledVector(dir, pos.length() * (0.5 + 0.012 * it.k));
+        q.setFromRotationMatrix(camera.matrixWorld).multiply(q2.setFromEuler(E.set(0.25, 0.3 * Math.sin(it.k * 2.3), it.lean + it.w * Math.max(0, burstX))));
+        put(set, i, 0.092 * 2 * tv * P.distanceTo(pos) * smooth(0, 0.35, crown), -2);
+      });
       done(set);
     }
     // holding the gap: a polite line round the edge, each coming from a little way off and stopping dead
-    const G = pose.gap ?? {}, gc = G.centre ?? [0, -0.3], gs = G.size ?? 0.52, k = gs * (0.3 + 0.7 * smooth(0, 1, gapO));
+    const G = pose.gap ?? {}, gc = G.centre ?? [0, -0.3], k = G.size ?? 0.52;
+    const wBody = 0.03 + 0.97 * smooth(0.04, 0.74, gapO), wHat = 0.03 + 0.97 * smooth(0.58, 0.98, gapO), tall = 0.55 + 0.45 * smooth(0, 0.35, gapO);
     for (const set of sets.holders) {
       set.list.forEach((it, i) => {
-        const come = smooth(it.delay, it.delay + 0.6, gapO), away = 1 + (1 - come) * 0.6;
-        const sx = gc[0] + it.x * away * k / 0.5625 - c[0], sy = gc[1] + it.y * away * k - c[1];          // screen ndc
+        const hat = it.y > 0.2, w = hat ? wHat : wBody;
+        const hx = it.x * (0.16 + 0.84 * w), hy = hat ? 0.16 + (it.y - 0.16) * smooth(0.55, 0.98, gapO) : it.y * tall;
+        const sx = gc[0] + hx * k / 0.5625 - c[0], sy = gc[1] + hy * k - c[1];          // screen ndc
         const dir = f.clone().addScaledVector(right, sx * th).addScaledVector(up, sy * tv).normalize();
         const t = 0.74 * (dir.y < -0.05 ? Math.min(-(pos.y - 0.6) / dir.y, pos.length() * 1.2) : pos.length() * 0.6);   // well clear of the sheet, so none is cut by it
         P.copy(pos).addScaledVector(dir, t);
-        E.set(0.04, 0.22 * Math.sign(-it.x), it.lean + (1 - come) * it.lean + Math.sin(tNow * 1.3 + i * 2.1) * 0.05);
+        const push = (1 - w) * Math.sign(it.x);                   // leaning into the shove while it opens
+        E.set(0.28, 0.55 * Math.sign(-it.x), it.lean * 1.3 - 0.5 * push + Math.sin(tNow * 1.3 + i * 2.1) * 0.06);
         q.setFromRotationMatrix(camera.matrixWorld).multiply(q2.setFromEuler(E));
-        put(set, i, it.s * k * 2 * tv * t * dir.dot(f) * 0.5 * smooth(0.02, 0.3, gapO), -1);   // suit units: 1 spans gapSize/2 of the frame height
+        const there = hat ? smooth(0.55, 0.72, gapO) : smooth(0.02, 0.2, gapO);
+        put(set, i, it.s * k * 2 * tv * t * dir.dot(f) * 0.5 * there, -1);   // suit units: 1 spans gapSize/2 of the frame height
       });
       done(set);
     }
     { const away = pos.distanceTo(V(BED_AT));
       embers.visible = !fast && away < 5.5 && opts.dive !== false && opts.bed !== false;
-      emberU.time.value = tNow; emberU.spin.value = pose.spin ?? 0; emberU.focus.value = Math.max(0.3, away); emberU.fade.value = smooth(5.5, 3.0, away) * shown; emberU.glow.value = pose.glow ?? 1; }
+      emberU.time.value = tNow; emberU.spin.value = u.uSpin.value; emberU.focus.value = Math.max(0.3, away); emberU.fade.value = smooth(5.5, 3.0, away) * shown; emberU.glow.value = toyU.glow.value; }
     streamMesh.visible = crown > 0.001;
     if (crown > 0.001) {
-      streamU.time.value = tNow; streamU.glow.value = pose.glow ?? 1; streamU.grow.value = crown;
+      streamU.time.value = tNow + 4 * Math.max(0, burstX); streamU.glow.value = toyU.glow.value * (1 + 1.1 * burst); streamU.grow.value = crown;
       const A = new T.Vector3(), B = new T.Vector3(), side = new T.Vector3(); let v = 0;
       for (const st of streams) for (const b of st.strands) for (let j = 0; j <= NJ; j++) {
         const u_ = j / NJ; along(st, b, u_, camPhi, crown, A); along(st, b, u_ + 0.01, camPhi, crown, B);
-        side.subVectors(B, A).cross(S.subVectors(pos, A)).normalize().multiplyScalar(b.w * (1 - 0.6 * u_));
+        side.subVectors(B, A).cross(S.subVectors(pos, A)).normalize().multiplyScalar(Math.min(b.w * (1 - 0.6 * u_) * (1 + 0.6 * burst), 0.006 * A.distanceTo(pos)));
         for (const x of [-1, 1]) { sPos.array.set([A.x + side.x * x, A.y + side.y * x, A.z + side.z * x], v * 3); sDat.array.set([x, u_, b.seed], v * 3); v++; }
       }
       sPos.needsUpdate = sDat.needsUpdate = true;

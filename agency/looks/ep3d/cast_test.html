@@ -5,7 +5,7 @@
 </head><body><script type="module">
 import * as THREE from 'three';
 import { buildLead, buildSuit, buildKid, makeCastEnv } from './cast.js';
-import { act, armAcross, patAt, makePuffs, puffAges, BREATH, hatTouch } from './acting.js';
+import { act, armAcross, patAt, makePuffs, puffAges, BREATH, hatTouch, holdOut } from './acting.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(1); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -197,6 +197,20 @@ window.__shot8 = async (t, w, h, samples) => {
   const k = ss(26.9, 32.9, t), dist = 4.9 - 0.25 * k; camera.position.set(0.05, 1.0, dist); camera.lookAt(0.05, 1.0, 0); camera.updateProjectionMatrix();
   key.target.position.set(0.05, 0.7, 0); key.target.updateMatrixWorld();
   const t0 = performance.now(), el = render(w, h, samples); window.__last = el.toDataURL('image/png'); return performance.now() - t0;
+};
+// shot 9: held out to one side by both flanks; at 34.5 both mittens spread and the arms stay
+window.__hold = async (t, w, h, samples) => {
+  if (!S8) await setup8();
+  const lead = chars.lead, suit = chars.suit; lead.group.visible = suit.group.visible = true;
+  const at = [-0.40, 0.0, ME[2]], H9 = holdOut(t, { lead: at, open: 34.5 });
+  lead.group.position.set(...at); suit.group.position.set(...H9.suitAt);
+  if (t > 34.5) suit.group.position.y -= 20 * (t - 34.5) ** 2;
+  lead.set({ ...H9.pose, eyes: [-1, 1].map((i) => ({ az: i * 0.36 - 0.15, el: -0.3, lid: 1.15 })), nod: 0.14, hat: { on: true, tip: 0.3 } });
+  suit.set({ awake: 0, hollow: 1, time: t, inner: { sway: -0.3, back: 2.8, color: '#FFE9DC' }, hands: [[-0.30, 0.16, 0.06], [0.30, 0.16, 0.06]].map((a) => new THREE.Vector3(...a)), hat: { on: true, tip: 0 } });
+  scene.background = bg; scene.overrideMaterial = null;
+  camera.fov = 2 * Math.atan(18 / 85) * 180 / Math.PI; camera.aspect = w / h; camera.position.set(0.0, 1.45, 8.0); camera.lookAt(0.02, 0.70, 0); camera.updateProjectionMatrix();
+  key.target.position.set(0.05, 0.7, 0); key.target.updateMatrixWorld();
+  const el = render(w, h, samples); window.__last = el.toDataURL('image/png'); return 0;
 };
 window.__ready = true;
 </script></body></html>

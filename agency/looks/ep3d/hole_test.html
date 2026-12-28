@@ -122,7 +122,7 @@ function dive(s){
 }
 function poseOf(o){
   const p = Object.assign({ t: o.t }, o.pose || {});
-  for (const k of ['pal','toys','disk','sky','doppler','probe','fast','exact']) if (o[k] !== undefined) p[k] = o[k];
+  for (const k of ['pal','toys','disk','sky','doppler','probe','fast','exact','flick','delight','sulk','crown']) if (o[k] !== undefined) p[k] = o[k];
   if (p.cockDeg) p.cock = { dir: p.cockDeg[0]*D2R, amount: p.cockDeg[1]*D2R };
   for (const k of ['dip','droop','lift','dipDir','tilt','spin']) if (o.pose && o.pose[k+'Deg'] !== undefined) p[k] = o.pose[k+'Deg']*D2R;
   return p;

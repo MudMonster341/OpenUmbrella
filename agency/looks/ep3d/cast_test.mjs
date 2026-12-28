@@ -97,7 +97,9 @@ try {
     for (let i = 0; i < jobs.length; i++) { await still(jobs[i]); await page.evaluate((x, y, l) => window.__paste(x, y, l), (i % cols) * w, Math.floor(i / cols) * h, jobs[i].label); }
     await save(file); };
   const shot8 = opt('--shot8', ''), at = opt('--at', '');
-  if (at) { for (const t of at.split(',')) { times.push(await page.evaluate((t, w, h, n) => window.__shot8(t, w, h, n), +t, 540, 960, samples)); if (failed) throw new Error(failed); await save(`shot8_t${t}.png`, () => window.__tile()); } }
+  const hold = opt('--hold', '');
+  if (hold) { for (const t of hold.split(',')) { await page.evaluate((t, w, h, n) => window.__hold(t, w, h, n), +t, 540, 960, samples); if (failed) throw new Error(failed); await save(`hold_t${t}.png`, () => window.__tile()); } }
+  else if (at) { for (const t of at.split(',')) { times.push(await page.evaluate((t, w, h, n) => window.__shot8(t, w, h, n), +t, 540, 960, samples)); if (failed) throw new Error(failed); await save(`shot8_t${t}.png`, () => window.__tile()); } }
   else if (shot8) { const [a, b] = shot8.split('-').map(Number), dir = path.join(OUT, 'shot8_frames'), t0 = Date.now(); fs.mkdirSync(dir, { recursive: true });
     for (let i = a; i <= b && Date.now() - t0 < 180000; i++) { const f = path.join(dir, `f_${String(i).padStart(4, '0')}.png`); if (fs.existsSync(f)) continue;
       times.push(await page.evaluate((t, w, h, n) => window.__shot8(t, w, h, n), 26.4 + i / 30, 540, 960, +opt('--clip-samples', 8))); if (failed) throw new Error(failed); await save(f, () => window.__tile()); } }

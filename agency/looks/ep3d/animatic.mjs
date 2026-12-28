@@ -24,8 +24,9 @@ if (has('--encode')) {
 
 const LOCK = path.join(ROOT, 'workspace/gpu.lock'); let held = false;
 const release = () => { if (held) { held = false; try { fs.rmdirSync(LOCK); } catch {} } };
-process.on('exit', release); for (const s of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(s, () => process.exit(1));
-for (let waited = 0; ; waited += 3) { try { fs.mkdirSync(LOCK); held = true; break; } catch (e) { if (e.code !== 'EEXIST') throw e; if (waited > 540) throw new Error('gpu.lock busy for 9 minutes'); await new Promise((r) => setTimeout(r, 3000)); } }
+process.on('exit', release); for (const s of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(s, () => process.exit(1));
+// GPU_LOCK_HELD=1: the calling shell made the lock and releases it from its own EXIT trap
+for (let waited = 0; !process.env.GPU_LOCK_HELD; waited += 3) { try { fs.mkdirSync(LOCK); held = true; break; } catch (e) { if (e.code !== 'EEXIST') throw e; if (waited > 540) throw new Error('gpu.lock busy for 9 minutes'); await new Promise((r) => setTimeout(r, 3000)); } }
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript' };
 const server = http.createServer((q, r) => { const f = path.join(ROOT, decodeURIComponent(new URL(q.url, 'http://x').pathname));
